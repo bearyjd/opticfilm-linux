@@ -112,6 +112,9 @@ ones. That affects speed, not clicks, and is not part of this design.
    the process". A visible **Switch collection** action on the main page closes the batch under the
    same rules as Close batch and opens the new-batch form for a fresh collection:
    - collection and album start empty, with the cursor in collection;
+   - the name depends on the box, so nothing is guessed. Typing that one name is enough: the
+     batch name follows the collection until the owner types something else, and the folders
+     are made from it;
    - box and section start from the beginning;
    - folders, resolution, orientation and export choices stay as they were;
    - nothing moves the scanner, and the old batch stays on disk, openable from recent batches.
