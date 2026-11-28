@@ -107,6 +107,17 @@ ones. That affects speed, not clicks, and is not part of this design.
    purpose. Keep the rest of that rule: no auto-repeat, and text fields and dialogs take Enter
    first. Enter still never runs a plain load or first load. (Owner: yes, 2026-11-28.)
 
+6. **Switch collection.** Reopening the last batch must not trap the owner in it. In the owner's
+   words: "when i have to switch the collection. put a setting in for that, so that i can restart
+   the process". A visible **Switch collection** action on the main page closes the batch under the
+   same rules as Close batch and opens the new-batch form for a fresh collection:
+   - collection and album start empty, with the cursor in collection;
+   - box and section start from the beginning;
+   - folders, resolution, orientation and export choices stay as they were;
+   - nothing moves the scanner, and the old batch stays on disk, openable from recent batches.
+   After Create batch, that batch is the one reopened at the next start. Cancelling goes back to
+   the batch that was open. (Designer's calls: what is cleared and what is kept.)
+
 ### Stage 2: one click per holder with Load & scan (default on after hardware rungs pass)
 
 - The saved Load & scan setting's default changes to on. An explicit environment variable still
