@@ -101,8 +101,9 @@ ones. That affects speed, not clicks, and is not part of this design.
 3. Closing the batch from the main page goes to the start page, which prefills the parent folder
    along with the fields it prefills today. If the guessed name already exists, say so and let the
    owner change it. The next-box proposal must reflect any Finish box done in the batch.
-4. A newly scanned tray becomes the selected tray, unless the owner has slides selected or an
-   editor open. (Builder's call on how to detect "busy editing"; never take a selection away.)
+4. The view follows the latest holder whose pictures are ready to label. It does not jump to a
+   holder that is still scanning, and it never moves while the owner is typing, has slides
+   selected or has an editor open. (This replaces selecting each new tray as soon as it appears.)
 5. Enter presses Scan when Scan is the main button. Today Enter only runs Load & scan, on
    purpose. Keep the rest of that rule: no auto-repeat, and text fields and dialogs take Enter
    first. Enter still never runs a plain load or first load. (Owner: yes, 2026-11-28.)
@@ -119,8 +120,27 @@ ones. That affects speed, not clicks, and is not part of this design.
    - every other setting stays exactly as it was, including folders, resolution, orientation,
      per-slot orientations and export choices (owner: "all other settings remained the same");
    - nothing moves the scanner, and the old batch stays on disk, openable from recent batches.
-   After Create batch, that batch is the one reopened at the next start. Cancelling goes back to
+   The form's main button is **Scan** when a holder is loaded and the scanner is ready: one click
+   creates the batch and starts scanning (owner: yes, 2026-11-28). Otherwise the button only
+   creates the batch and says so.
+   The new batch is the one reopened at the next start. Cancelling goes back to
    the batch that was open. (Designer's calls: what is cleared and what is kept.)
+
+7. **Label while scanning.** In the owner's words: "what would be helpful is something that let
+   me put labels on the previously scanned slides as we are scanning vs the windows workflow where
+   i have to wait until all scanning is complete to starting editing, and tagging". A label usually
+   applies to one holder, "but not always".
+   - The shown holder has one label box that applies to all its slides by default.
+   - Clicking one slide labels just that slide. Selecting several holders applies the same label to
+     all of them, using the existing multi-select and bulk edit.
+   - Typing a label never gets interrupted by the next scan, and Enter in the box saves the label;
+     it never starts a scan.
+   - Saved labels reach already exported JPEGs through the existing automatic metadata update.
+   - The existing code allows editing a holder once its pictures are ready, also while another is
+     scanning; this has not been tried on a real run. The work is making it quick and visible.
+   - Designer's call: the box reuses the existing suggestion helper, so a label such as a month,
+     year and place can fill date and description, shown before it is saved.
+   It can ship as its own pull request after the rest of stage 1.
 
 ### Stage 2: one click per holder with Load & scan (default on after hardware rungs pass)
 
