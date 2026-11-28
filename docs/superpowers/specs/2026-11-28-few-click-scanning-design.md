@@ -116,7 +116,8 @@ ones. That affects speed, not clicks, and is not part of this design.
      batch name follows the collection until the owner types something else, and the folders
      are made from it;
    - box and section start from the beginning;
-   - folders, resolution, orientation and export choices stay as they were;
+   - every other setting stays exactly as it was, including folders, resolution, orientation,
+     per-slot orientations and export choices (owner: "all other settings remained the same");
    - nothing moves the scanner, and the old batch stays on disk, openable from recent batches.
    After Create batch, that batch is the one reopened at the next start. Cancelling goes back to
    the batch that was open. (Designer's calls: what is cleared and what is kept.)
