@@ -54,11 +54,13 @@ clicks, and is not part of this design.
 3. Finish box stays as it is. A separate new batch needs only Create batch when the prefilled
    fields are right.
 4. Every existing option stays available. Only defaults and the main path change.
-5. All post-processing starts by itself when a scan ends, while the holder is still moving back,
-   and never makes the owner wait before the next holder. The owner saw the vendor app do this:
-   "it applies all of the post processing automatically, after scanning and while the photo / slide
-   tray is withdrawing". Our app already enhances, accepts and exports with no click; what is
-   missing is that Load & scan waits for the export (see below).
+5. All post-processing starts by itself when the scan ends and never makes the owner wait before
+   the next holder. The owner saw the vendor app do this: "it applies all of the post processing
+   automatically, after scanning and while the photo / slide tray is withdrawing". Our app already
+   enhances, accepts and exports with no click. The goal here is that the next load may overlap that
+   work; what blocks it is that Load & scan waits for the export (see below). Processing starts only
+   after the driver's scan process has exited, which includes parking, so starting it during the
+   holder's movement back is not part of this design.
 
 ## Non-goals
 
@@ -150,9 +152,12 @@ clicks, and is not part of this design.
 - One guard changes, see "Loading while the last tray exports".
 - It keeps its current gate: only after an eject this app saw finish, only from a click.
 - Before the default changes, add rungs to the hardware ladder in `docs/hardware-checklist.md`:
-  a good load-and-scan after an eject; the refused cases (no eject seen, holder not seated); and a
-  Stop during the load. Each passes twice in separate sessions, matching the rule for automatic
-  eject. The ladder also asks for its automatic-eject rung H5 first; that stays.
+  a good load-and-scan after an eject; the refusal when no eject was seen; and a Stop during the
+  load. Each passes twice in separate sessions, matching the rule for automatic eject. The ladder
+  also asks for its automatic-eject rung H5 first; that stays.
+- The click is the owner's statement that the holder is seated, so the app cannot refuse an
+  unseated holder on this path. On the scanner, click only after seating the holder by hand. Never
+  test an unseated holder with a motor move; refusals are tested with the fake driver.
 - This stage is a stepping stone. Once stage 3 is on, the main button after an insertion is Scan.
 
 ### Loading while the last tray exports (stages 2 and 3)
@@ -221,6 +226,11 @@ from an explicit click, which stands for the owner saying the holder is seated a
   then at least 20 loads by insertion with no miss, across two or more sessions; the refusals; and
   a Stop during a load. Any miss keeps the default off. Load misses recorded for the SANE backend
   are from a different driver and neither prove nor excuse a miss here.
+- Pass condition for the half-seated check: it passes only if a half-seated holder reads
+  differently from a fully seated one in a way the app can rely on. If they read the same, load on
+  insertion stays off and loading stays manual unless independent evidence of seating is found, or
+  the owner reviews the measurement and explicitly accepts the risk. Twenty good loads with seated
+  holders do not answer this question.
 - Stage 3 is a deliberate exception to the explicit-click rule, for loading only, chosen by the
   owner on 2026-11-28. The sensor and the settle time replace the owner's statement.
 - Scanning still needs a click. No timeout is lengthened. The only other guard change is allowing
