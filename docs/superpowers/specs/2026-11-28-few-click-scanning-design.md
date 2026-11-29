@@ -178,6 +178,8 @@ A load starts only when all of these hold:
 - the app saw an eject finish, so the holder is known to be released;
 - the app then saw the holder go absent and come back (a change, never a state found at start);
 - the new "present" reading has stayed steady for a short settle time;
+- a signal validated by the read-only check positively shows the holder is fully seated. Presence
+  alone is never enough (see Half-seated holders);
 - the scanner reports it is waiting for a holder, and no scan, holder move, close request or
   interrupted state is pending.
 
@@ -229,24 +231,26 @@ from an explicit click, which stands for the owner saying the holder is seated a
   a Stop during a load. Any miss keeps the default off. Load misses recorded for the SANE backend
   are from a different driver and neither prove nor excuse a miss here.
 - **Half-seated holders.** The owner reports that the scanner shows the same blue light whether a
-  holder is half in or fully in. The owner's rule (2026-11-29): "if you can't tell, then eject" and
-  "we will start all over". It works like this:
-  - If the read-only check finds a signal that reliably separates the two, the app checks it on
-    every insertion and sends no load for a holder that fails it.
-  - A load counts as good only when the app can positively confirm that it completed. When it cannot
-    confirm that, and the scanner is answering normally, the app ejects once, says so, and waits for
-    the holder to be taken out and put in again. It never loads a second time without that fresh
-    out-and-in.
+  holder is half in or fully in. The owner's rules (2026-11-29): "if you can't tell, then eject" and
+  "we will start all over", and auto-load only with positive proof of seating before the motor moves.
+  - The app sends a load on insertion only when a signal validated by the read-only check positively
+    shows the holder is seated. It checks this on every insertion.
+  - If no such signal exists, loading stays manual: the owner seats the holder by hand and clicks,
+    and load on insertion stays off, including as an opt-in.
+  - A load counts as good only when the app can positively confirm that it completed. When a load
+    that began with confirmed seating cannot be confirmed, and the scanner is answering normally, the
+    app ejects once, says so, and waits for the holder to be taken out and put in again. It never
+    loads a second time without that fresh out-and-in.
   - Grinding, a stall, lost contact, an interrupted state or anything unrecognised: no eject and no
     other movement. Stop and tell the owner to switch the scanner off and check.
-  - What the driver can read to confirm a completed load is unverified. If nothing can confirm it,
-    every load would count as unconfirmed, so load on insertion stays off.
+  - What the driver can read to prove seating, or to confirm a completed load, is unverified. Without
+    both, load on insertion stays off.
   - The eject path is tested with the fake driver. No one deliberately loads a badly seated holder
     to test it; any real occurrence is reviewed before the default changes. Twenty good loads with
     seated holders do not prove this path.
 - Stage 3 is a deliberate exception to the explicit-click rule, for two movements only: the load
   on insertion (owner, 2026-11-28) and the single eject after an unconfirmed load (owner,
-  2026-11-29). The sensor and the settle time replace the owner's statement before the load.
+  2026-11-29). A validated seating signal and the settle time replace the owner's statement before the load.
 - Scanning still needs a click. No timeout is lengthened. The only other guard change is allowing
   a load during an export.
 
