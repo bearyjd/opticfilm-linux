@@ -36,15 +36,16 @@ unit; our column comes from reading the code.
 | Step | Vendor app | Our app today |
 |---|---|---|
 | Connection | stays connected for the session | a new driver process for every status check and every action |
-| Waiting | checks status continuously, many times a second | one status check about every three seconds (cached) |
+| Waiting | checks status often, though not without gaps | one status check about every three seconds (cached) |
 | Eject button | notices it and sends the eject move at once | notices it at the next status check, so the response can take a few seconds |
 | Swapping holders | watches for the holder leaving and returning | reads presence, but only reports "not ready" |
 | Insertion | sends the load by itself | waits for Load next holder |
 | Waiting for Scan | keeps checking status | status checks |
 | Scanning | one continuous pass, no status checks apart from the image data | one connection for the tray; each opening is positioned, calibrated, scanned and parked |
 
-Calibration also differs: the vendor app calibrated for the first tray and reused it for later
-ones. That affects speed, not clicks, and is not part of this design.
+Calibration also differs: in the recorded session the vendor app reused its latest calibration for
+most holders and ran it again a few times, not only for the first one. That affects speed, not
+clicks, and is not part of this design.
 
 ## Goals
 
