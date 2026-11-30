@@ -43,9 +43,11 @@ from opticfilm_linux.app.selection_commands import SelectionCommands
 from opticfilm_linux.app.state import (
     EMPTY_STATE,
     AppState,
+    Attach,
     Banner,
     ExportView,
     FreeSpaceView,
+    LayoutCommit,
     build_state,
 )
 from opticfilm_linux.app.status import CachedStatusScanner, StatusPoller
@@ -65,6 +67,7 @@ from opticfilm_linux.worker import lower_worker_priority
 SLIDES_PER_TRAY = 4
 STATUS_TIMEOUT_S = 5.0  # a scanner that has not answered for this long is shown as an error
 LOCKED_PREFIX = "LOCKED:"
+ATTACHES_KEPT = 8  # enough for every open the window can miss between two polls
 # How long closing a batch waits for a holder move or status request to end before it will
 # start the Eject-button watcher again (a second program on the scanner mid-move is unsafe).
 WATCH_RESTORE_WAIT_S = 120.0
@@ -132,6 +135,9 @@ class Controller(
         self._recovery_checks = RecoveryChecks()
         self._session: _Session | None = None
         self._batch_session = 0
+        self._attached: tuple[Attach, ...] = ()
+        self._layout_commit: LayoutCommit | None = None
+        self._locked_dir: Path | None = None
         self._closing = threading.Event()
         self._initialize_jobs()
         self._state = EMPTY_STATE
@@ -424,6 +430,8 @@ class Controller(
             self._latch_applied = self._latch_sequence
             self._session = session
             self._batch_session += 1
+            entry = Attach(self._batch_session, session.store.directory, session.runner is None)
+            self._attached = (*self._attached, entry)[-ATTACHES_KEPT:]
             self._forget_scan_openings()
             self._reset_load_phase()
             self._reset_load_scan()
@@ -498,7 +506,16 @@ class Controller(
                 self._banner = Banner(problem)
 
     def _banner_only(self) -> AppState:
-        return dataclasses.replace(EMPTY_STATE, banner=self._banner)
+        return dataclasses.replace(EMPTY_STATE, banner=self._banner, **self._history_fields(None))
+
+    def _history_fields(self, session: _Session | None) -> dict:
+        """What really happened; part of every published state, with or without an open batch."""
+        return {
+            "batch_dir": session.store.directory if session else None,
+            "attached": self._attached,
+            "locked_dir": self._locked_dir,
+            "layout_commit": self._layout_commit,
+        }
 
     # -- events and refresh --------------------------------------------------------------
 
@@ -642,6 +659,7 @@ class Controller(
             self._state,
             undo_label=self._selection_undo_label(),
             scan_openings=self._scan_openings,
+            **self._history_fields(session),
         )
 
     @staticmethod

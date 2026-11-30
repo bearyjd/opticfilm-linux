@@ -12,14 +12,21 @@ from pathlib import Path
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
 from opticfilm_linux.app.selection import Selection
-from opticfilm_linux.app.state import EMPTY_STATE, Banner
+from opticfilm_linux.app.state import Banner, LayoutCommit
 from opticfilm_linux.batch.metadata import checked_meta
 from opticfilm_linux.batch.model import BatchDefaults, SlotOrientation
-from opticfilm_linux.batch.store import BatchError, BatchStore
+from opticfilm_linux.batch.store import BatchError, BatchLocked, BatchStore
 from opticfilm_linux.output import Format, JpegSize
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 
 log = logging.getLogger(__name__)
+
+
+def _check_destination(directory: Path, export_dir: str, auto_export: bool) -> None:
+    if auto_export and not export_dir.strip():
+        raise BatchError(MISSING_DESTINATION)
+    if export_dir:
+        check_export_directory(directory, Path(export_dir))
 
 
 class LifecycleCommands:
@@ -49,10 +56,7 @@ class LifecycleCommands:
     ) -> None:
         def job() -> None:
             when, description_text = checked_meta(date, description)
-            if auto_export and not export_dir.strip():
-                raise BatchError(MISSING_DESTINATION)
-            if export_dir:
-                check_export_directory(directory, Path(export_dir))
+            _check_destination(directory, export_dir, auto_export)
             defaults = BatchDefaults(
                 dpi=dpi,
                 rotation=rotation,
@@ -67,17 +71,36 @@ class LifecycleCommands:
             layout = dict(
                 collection=collection, box=box, section=section, section_size=section_size
             )
-            self._replace_batch(
+            store = self._replace_batch(
                 lambda: BatchStore.create(
                     directory, name, album, when, defaults, description=description_text, **layout
                 )
             )
+            self._commit_layout(store)
 
         self._run_lifecycle(job, "Could not create the batch")
 
+    def _commit_layout(self, store: BatchStore) -> None:
+        """Publish the filing fields that a create or Finish box has just stored."""
+        manifest = store.snapshot()
+        with self._lock:
+            previous = self._layout_commit
+            self._layout_commit = LayoutCommit(
+                previous.revision + 1 if previous else 1,
+                manifest.collection,
+                manifest.album,
+                manifest.section,
+                manifest.section_size,
+                manifest.box,
+            )
+
     def open_batch(self, directory: Path, readonly: bool = False) -> None:
         def job() -> None:
-            self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
+            try:
+                self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
+            except BatchLocked:
+                self._set(_locked_dir=directory)  # the window offers to open it read-only
+                raise
 
         self._run_lifecycle(job, "Could not open the batch")
 
@@ -102,7 +125,9 @@ class LifecycleCommands:
         with self._lock:
             self._lifecycle_pending -= 1
 
-    def _replace_batch(self, make_store: Callable[[], BatchStore], readonly: bool = False) -> None:
+    def _replace_batch(
+        self, make_store: Callable[[], BatchStore], readonly: bool = False
+    ) -> BatchStore:
         """Close the open batch, open the next; the Eject-button watcher stays stopped between."""
         self._detach(restore_watch=False)  # the next open steps it aside again at once
         try:
@@ -111,6 +136,7 @@ class LifecycleCommands:
             self._restore_eject_watch()
             raise
         self._attach(store, readonly)
+        return store
 
     def _detach(self, restore_watch: bool = True) -> None:
         self._stop_jobs()  # a job writes through the store, so it must finish before it closes
@@ -122,6 +148,7 @@ class LifecycleCommands:
             self._reset_load_phase()
             self._reset_load_scan()
             self._forget_scan_openings()
+            self._locked_dir = None
         if session is not None:
             if session.poller is not None:
                 self._watch_poller = session.poller  # a read-only session keeps the earlier one
@@ -143,4 +170,4 @@ class LifecycleCommands:
             self._selection = Selection()
             self._selection_order = ()
             self._manifest = None
-            self._state = EMPTY_STATE if self._banner is None else self._banner_only()
+            self._state = self._banner_only()

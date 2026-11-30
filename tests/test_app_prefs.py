@@ -11,11 +11,13 @@ from opticfilm_linux.app.prefs import (
     batch_subfolder,
     export_defaults,
     forget_batch,
+    last_writable,
     layout_defaults,
     recent_batches,
     remember_batch,
     remember_export,
     remember_layout,
+    remember_writable,
 )
 
 
@@ -50,6 +52,30 @@ def test_forget_removes_only_that_batch(tmp_path):
     remember_batch(prefs, tmp_path / "b")
     forget_batch(prefs, tmp_path / "a")
     assert [r.path for r in recent_batches(prefs)] == [tmp_path / "b"]
+
+
+def test_the_last_writable_batch_round_trips(tmp_path):
+    prefs = MemoryPrefs()
+    assert last_writable(prefs) is None
+    remember_writable(prefs, tmp_path / "a")
+    remember_writable(prefs, tmp_path / "b")
+    assert last_writable(prefs) == tmp_path / "b"
+
+
+@pytest.mark.parametrize("stored", ["", "   "])
+def test_a_blank_last_writable_batch_is_none(stored):
+    prefs = MemoryPrefs()
+    prefs.set("last_writable_batch", stored)
+    assert last_writable(prefs) is None
+
+
+def test_forgetting_the_last_writable_batch_clears_it(tmp_path):
+    prefs = MemoryPrefs()
+    remember_writable(prefs, tmp_path / "a")
+    forget_batch(prefs, tmp_path / "b")
+    assert last_writable(prefs) == tmp_path / "a"
+    forget_batch(prefs, tmp_path / "a")
+    assert last_writable(prefs) is None
 
 
 def test_corrupt_stored_list_is_treated_as_empty():

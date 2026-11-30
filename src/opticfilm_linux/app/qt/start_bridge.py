@@ -15,8 +15,7 @@ from opticfilm_linux.batch.slots import slot_orientations
 
 
 class StartBridge(SelectionBridge):
-    """Mixin base of Bridge: needs its _controller, _destination, _pending, _opening and
-    _last_attempt."""
+    """Mixin base of Bridge: needs its _controller, _destination and _pending."""
 
     @Slot(bool, str, str, str)
     def checkAutomaticExport(
@@ -170,8 +169,6 @@ class StartBridge(SelectionBridge):
         mirrored = [i for i, m in enumerate(slot_mirrors or (), start=1) if m]
         folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), name)
         self._pending.clear()
-        self._opening = self._last_attempt = folder
-        self._pending_layout = (collection, album, section, section_size, box)
         self._controller.new_batch(
             folder,
             name.strip() or folder.name,

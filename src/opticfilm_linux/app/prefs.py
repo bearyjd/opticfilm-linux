@@ -17,6 +17,7 @@ DEFAULT_DPI = 3600  # owner decision 2026-11-07: never below 3600; 7200 is too s
 DEFAULT_KEEP_RAW = True
 MAX_RECENT = 10
 RECENT_KEY = "recent_batches"
+LAST_WRITABLE_KEY = "last_writable_batch"
 FALLBACK_NAME = "batch"
 THEME_KEY = "theme"
 DEFAULT_THEME = "dark"
@@ -188,6 +189,18 @@ def remember_batch(prefs: Prefs, path: Path) -> None:
 
 def forget_batch(prefs: Prefs, path: Path) -> None:
     prefs.set(RECENT_KEY, json.dumps([p for p in _stored(prefs) if p != str(path)]))
+    if prefs.get(LAST_WRITABLE_KEY) == str(path):
+        prefs.set(LAST_WRITABLE_KEY, "")
+
+
+def remember_writable(prefs: Prefs, path: Path) -> None:
+    prefs.set(LAST_WRITABLE_KEY, str(path))
+
+
+def last_writable(prefs: Prefs) -> Path | None:
+    """The batch folder last opened for writing; None when there is none (or it was forgotten)."""
+    value = prefs.get(LAST_WRITABLE_KEY) or ""
+    return Path(value) if value.strip() else None
 
 
 def batch_subfolder(parent: Path, name: str) -> Path:

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
+from pathlib import Path
 from typing import Literal
 
 from opticfilm_linux.app.messages import flag_text, holder_latch_text, scanner_text, stage_text
@@ -204,6 +205,27 @@ def selection_fields(manifest, selection: Selection) -> dict:
 
 
 @dataclass(frozen=True)
+class Attach:
+    """One batch that really opened. ``revision`` grows with every attach."""
+
+    revision: int
+    path: Path
+    readonly: bool
+
+
+@dataclass(frozen=True)
+class LayoutCommit:
+    """The filing fields as a create or Finish box last stored them."""
+
+    revision: int
+    collection: str
+    album: str
+    section: str
+    section_size: int
+    box: int
+
+
+@dataclass(frozen=True)
 class AppState:
     batch_name: str | None
     readonly: bool
@@ -258,6 +280,10 @@ class AppState:
     can_load_and_scan: bool = False  # the setting is on and Load & scan may start now
     load_scan_phase: Literal["idle", "loading", "waiting_ready", "scanning", "failed"] = "idle"
     banner_can_close: bool = False  # a scanner problem banner may offer Close batch
+    batch_dir: Path | None = None  # the open batch's folder
+    attached: tuple[Attach, ...] = ()  # the latest attaches, oldest first; kept after a close
+    locked_dir: Path | None = None  # the last open was refused: this folder is held elsewhere
+    layout_commit: LayoutCommit | None = None  # kept after a close
 
 
 EMPTY_STATE = AppState(
