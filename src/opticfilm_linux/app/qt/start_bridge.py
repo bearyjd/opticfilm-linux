@@ -4,9 +4,11 @@ import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QUrl, Slot
+from PySide6.QtCore import Property, QUrl, Signal, Slot
 
 from opticfilm_linux.app.prefs import batch_subfolder, last_writable
+from opticfilm_linux.app.qt import form_checks
+from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.selection import SelectionBridge
 from opticfilm_linux.batch.batch_name import guess_batch_name
 from opticfilm_linux.batch.guess import guess_batch
@@ -16,6 +18,35 @@ from opticfilm_linux.batch.slots import slot_orientations
 
 class StartBridge(SelectionBridge):
     """Mixin base of Bridge: needs its _controller, _destination, _pending and _prefs."""
+
+    prefillParentChanged = Signal()  # noqa: N815
+    nameTakenProblemChanged = Signal()  # noqa: N815
+    prefillParent = Property(  # noqa: N815
+        str, lambda self: self._parent_check.problem, notify=prefillParentChanged
+    )
+    nameTakenProblem = Property(  # noqa: N815
+        str, lambda self: self._name_check.problem, notify=nameTakenProblemChanged
+    )
+
+    def _start_form_checks(self) -> None:
+        self._parent_check = DestinationCheck(self, probe=form_checks.prefill_parent, pending="")
+        self._parent_check.changed.connect(self.prefillParentChanged)
+        self._name_check = DestinationCheck(self, probe=form_checks.name_taken, pending="")
+        self._name_check.changed.connect(self.nameTakenProblemChanged)
+
+    def _close_form_checks(self) -> None:
+        self._parent_check.close()
+        self._name_check.close()
+
+    @Slot()
+    def requestParentPrefill(self) -> None:  # noqa: N802
+        """Ask where a new batch could go; the answer arrives in ``prefillParent``."""
+        self._parent_check.request(last_writable(self._prefs))
+
+    @Slot(str, str)
+    def checkBatchName(self, parent_url: str, name: str) -> None:  # noqa: N802
+        """Ask whether the name is taken; the answer arrives in ``nameTakenProblem``."""
+        self._name_check.request(QUrl(parent_url).toLocalFile(), name)
 
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802
@@ -42,7 +73,9 @@ class StartBridge(SelectionBridge):
             problem = "Choose a local export folder for automatic export."
         elif not parent.isLocalFile() or not name.strip():
             problem = "Choose a batch folder and enter a batch name."
-        self._destination.request(parent.toLocalFile(), name, destination.toLocalFile(), problem)
+        self._destination.request(
+            parent.toLocalFile(), name, destination.toLocalFile(), problem=problem
+        )
 
     @Slot(str, str, str, str, int)
     @Slot(str, str, str, str, int, int)

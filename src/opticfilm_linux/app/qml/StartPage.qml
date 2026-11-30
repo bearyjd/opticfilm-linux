@@ -82,10 +82,22 @@ Kirigami.ScrollablePage {
             prefilled = true;
     }
     onAutomaticExportInputsChanged: bridge.checkAutomaticExport(...automaticExportInputs)
+    readonly property var batchNameInputs: [parentFolder.toString(), nameField.text]
+    onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
         exportFolder = bridge.lastExportFolder;
         prefillFromLastBatch();
         formReady = true;
+        bridge.checkBatchName(...batchNameInputs); // drops the answer about an earlier form
+        bridge.requestParentPrefill();
+    }
+    Connections {
+        target: bridge
+        // An empty answer is the reset before a new one; a chosen folder is never replaced
+        function onPrefillParentChanged() {
+            if (bridge.prefillParent !== "" && page.parentFolder.toString() === "")
+                page.parentFolder = bridge.prefillParent;
+        }
     }
     background: Rectangle {
         color: Theme.window
@@ -252,6 +264,18 @@ Kirigami.ScrollablePage {
                     objectName: "newBatchName"
                     Kirigami.FormData.label: qsTr("Name:")
                     placeholderText: qsTr("Family trips")
+                }
+                QQC2.Label {
+                    objectName: "newBatchNameTaken"
+                    visible: bridge.nameTakenProblem !== ""
+                    text: bridge.nameTakenProblem
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                    color: Kirigami.Theme.negativeTextColor
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WordWrap
+                    Layout.maximumWidth: Theme.gu * 24
                 }
                 QQC2.TextField {
                     id: descriptionField
@@ -477,7 +501,7 @@ Kirigami.ScrollablePage {
                     text: qsTr("Create batch")
                     icon.name: "document-new"
                     highlighted: true
-                    enabled: page.parentFolder.toString() !== "" && nameField.text.trim() !== "" && page.dateProblem === "" && page.automaticExportProblem === ""
+                    enabled: page.parentFolder.toString() !== "" && nameField.text.trim() !== "" && page.dateProblem === "" && page.automaticExportProblem === "" && bridge.nameTakenProblem === ""
                     onClicked: {
                         // hidden slot rows do not count: the owner said all slots are loaded alike
                         const slots = slotsBox.checked ? [slot1, slot2, slot3, slot4] : [];

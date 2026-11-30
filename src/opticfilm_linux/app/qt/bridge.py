@@ -156,6 +156,7 @@ class Bridge(WorkflowBridge):
         self._key_banner_timer.timeout.connect(self._controller.clear_key_refusal)
         self._destination = DestinationCheck(self)
         self._destination.changed.connect(self.automaticExportProblemChanged)
+        self._start_form_checks()
         self._heldReleasePrepared.connect(self._held_release_ready)
 
     def start(self) -> None:
@@ -663,6 +664,7 @@ class Bridge(WorkflowBridge):
     def shutdown(self) -> None:
         self._timer.stop()
         self._destination.close()
+        self._close_form_checks()
         self._flush_now()
         self._controller.shutdown()
 

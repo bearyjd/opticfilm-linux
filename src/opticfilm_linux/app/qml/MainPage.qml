@@ -52,6 +52,20 @@ Kirigami.Page {
     // they give way before the toolbar is starved).
     readonly property real toolbarFloor: Theme.controlHeight
     readonly property real headerInset: width < 7 * toolbarFloor ? Theme.spacingSmall / 2 : Theme.spacing
+    // The width a header grid needs to hold all its visible items, at their narrowest, on one line.
+    function narrowest(grid) {
+        let total = 0;
+        let shown = 0;
+        for (let i = 0; i < grid.children.length; i++) {
+            const item = grid.children[i];
+            if (item.visible) {
+                total += item.Layout.minimumWidth;
+                shown += 1;
+            }
+        }
+        return total + Math.max(0, shown - 1) * grid.columnSpacing;
+    }
+
     readonly property string shortcutText: qsTr("Ctrl+A select all · Shift+click range · Space accept toggle · A accept · R reject · N needs look · [ ] rotate · M mirror · Ctrl+Z undo (outside text fields) · S scan · E eject · L load next holder · X export · F finish box · Enter load & scan (when switched on)")
 
     function focusReview() {
@@ -262,159 +276,198 @@ Kirigami.Page {
     }
 
     header: QQC2.ToolBar {
-        RowLayout {
+        // The batch and box sit beside Scan. Where one line cannot hold them and the buttons at
+        // their narrowest, they go above; a group too wide even for its own line wraps.
+        GridLayout {
+            id: headerGrid
             anchors.fill: parent
             anchors.leftMargin: page.headerInset
             anchors.rightMargin: page.headerInset
-            spacing: Theme.spacingSmall
+            columnSpacing: Theme.spacingSmall
+            rowSpacing: Theme.spacingSmall / 2
+            columns: page.narrowest(identityGrid) + columnSpacing + page.narrowest(buttonGrid) <= width ? 2 : 1
 
-            PillButton {
-                objectName: "primaryActionButton"
-                text: bridge.scanPending ? (bridge.loadScanPhase === "loading" ? qsTr("Loading the holder…") : bridge.loadScanPhase === "waiting_ready" ? qsTr("Waiting for the scanner…") : qsTr("Scanning…")) : bridge.canScan ? qsTr("Scan") : bridge.canLoadAndScan ? qsTr("Holder latched – Load & scan") : bridge.canLoadNext ? qsTr("Load next holder") : bridge.canFirstLoad ? qsTr("First load…") : bridge.canConfirmScanner ? qsTr("Restart scanner…") : qsTr("Scan")
-                icon.name: "scanner"
-                highlighted: true
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
-                Layout.minimumWidth: page.toolbarFloor
-                enabled: bridge.canScan || bridge.canLoadAndScan || bridge.canLoadNext || bridge.canFirstLoad || bridge.canConfirmScanner
-                QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text !== ""
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                QQC2.ToolTip.text: bridge.canScan ? qsTr("Scan (S)") : bridge.canLoadAndScan ? qsTr("Only when the holder is seated and latched: load it, then scan it (Enter)") : bridge.canLoadNext ? qsTr("Load next holder (L)") : ""
-                onClicked: page.primaryAction()
+            // Where the next scan goes. The name gives way first; the box is never cut.
+            GridLayout {
+                id: identityGrid
+                columnSpacing: Theme.spacingSmall
+                rowSpacing: 0
+                columns: page.narrowest(identityGrid) <= headerGrid.width ? 2 : 1
+
+                QQC2.Label {
+                    objectName: "batchIdentity"
+                    text: bridge.collection !== "" ? bridge.collection : bridge.batchName
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.pixelSize: Theme.fontBody
+                    font.bold: true
+                    color: Theme.text
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Theme.gu * 6
+                    Layout.maximumWidth: Math.max(implicitWidth, Theme.gu * 6)
+                }
+                QQC2.Label {
+                    objectName: "batchBox"
+                    text: qsTr("Box %1").arg(bridge.box) + (bridge.collection !== "" ? qsTr(" · section %1").arg(bridge.section) : "")
+                    font.pixelSize: Theme.fontBody
+                    color: Theme.text
+                    Layout.minimumWidth: implicitWidth
+                }
             }
-            QQC2.Button {
-                objectName: "nextSectionButton"
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
-                Layout.minimumWidth: page.toolbarFloor
-                clip: true
-                text: qsTr("Next section")
-                visible: bridge.collection !== ""
-                enabled: bridge.canFinishBox
-                onClicked: bridge.finishBox(false)
-            }
-            QQC2.Button {
-                objectName: "finishBoxButton"
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
-                Layout.minimumWidth: page.toolbarFloor
-                clip: true
-                text: qsTr("Finish box")
-                visible: bridge.collection !== ""
-                enabled: bridge.canFinishBox
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                QQC2.ToolTip.text: qsTr("Finish box (F)")
-                onClicked: bridge.finishBox(true)
-            }
-            QQC2.Button {
-                id: trayToggle
-                objectName: "trayDrawerToggle"
-                Layout.fillWidth: true
-                // Below its full width it shrinks to the icon alone so it cannot starve the overflow button.
-                readonly property real fullWidth: traysProbe.implicitWidth
-                Layout.maximumWidth: fullWidth
-                Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
-                display: width < fullWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
-                clip: true
-                text: qsTr("Trays")
-                // Same button in text mode, hidden: its implicit width is the width the label needs.
-                QQC2.Button { id: traysProbe; visible: false; font: trayToggle.font; text: trayToggle.text; icon.name: trayToggle.icon.name }
-                icon.name: "view-list-details"
-                visible: page.compact
-                onClicked: trayDrawer.open()
-            }
-            QQC2.Button {
-                id: inspectorToggle
-                objectName: "inspectorDrawerToggle"
-                text: qsTr("Inspector (%1)").arg(inspector.count)
-                // Sized for a two-digit count so the toolbar does not jitter as the selection changes.
-                readonly property real stableWidth: inspectorProbe.implicitWidth
-                Layout.fillWidth: true
-                Layout.maximumWidth: stableWidth
-                // Below its stable width it shrinks to the icon alone (the count is still in its accessible name).
-                Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
-                display: width < stableWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
-                clip: true
-                QQC2.Button { id: inspectorProbe; visible: false; font: inspectorToggle.font; text: qsTr("Inspector (%1)").arg(99); icon.name: inspectorToggle.icon.name }
-                icon.name: "document-properties"
-                visible: !page.expanded
-                onClicked: inspectorDrawer.open()
-            }
-            Kirigami.ActionToolBar {
-                objectName: "secondaryActionToolBar"
-                Layout.fillWidth: true
-                // Leftover space only; never less than the overflow button, so "..." stays reachable.
-                Layout.preferredWidth: 0
-                Layout.minimumWidth: page.toolbarFloor
-                alignment: Qt.AlignRight
-                actions: [
-                    Kirigami.Action {
-                        objectName: "loadHelpButton"
-                        text: qsTr("How to load the scanner")
-                        icon.name: "help-contents"
-                        onTriggered: loadHelpDialog.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "acceptAllAction"
-                        text: qsTr("Accept all")
-                        icon.name: "dialog-ok-apply"
-                        enabled: !bridge.readonly && bridge.trays.rowCount() > 0
-                        onTriggered: bridge.acceptAll()
-                    },
-                    Kirigami.Action {
-                        objectName: "batchOrientationAction"
-                        text: qsTr("Batch orientation…")
-                        icon.name: "object-rotate-right"
-                        enabled: !bridge.readonly
-                        onTriggered: orientationDialog.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "exportAction"
-                        text: qsTr("Export…")
-                        tooltip: qsTr("Export (X)")
-                        icon.name: "document-export"
-                        enabled: !bridge.readonly && bridge.trays.rowCount() > 0
-                        onTriggered: exportDialog.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "freeSpaceAction"
-                        text: qsTr("Free disk space…")
-                        icon.name: "edit-clear-all"
-                        enabled: !bridge.readonly
-                        onTriggered: {
-                            bridge.requestFreeSpace();
-                            freeSpaceDialog.open();
+            GridLayout {
+                id: buttonGrid
+                columnSpacing: Theme.spacingSmall
+                rowSpacing: Theme.spacingSmall / 2
+                columns: page.narrowest(buttonGrid) <= headerGrid.width ? children.length : 3
+
+                PillButton {
+                    objectName: "primaryActionButton"
+                    text: bridge.scanPending ? (bridge.loadScanPhase === "loading" ? qsTr("Loading the holder…") : bridge.loadScanPhase === "waiting_ready" ? qsTr("Waiting for the scanner…") : qsTr("Scanning…")) : bridge.canScan ? qsTr("Scan") : bridge.canLoadAndScan ? qsTr("Holder latched – Load & scan") : bridge.canLoadNext ? qsTr("Load next holder") : bridge.canFirstLoad ? qsTr("First load…") : bridge.canConfirmScanner ? qsTr("Restart scanner…") : qsTr("Scan")
+                    icon.name: "scanner"
+                    highlighted: true
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    Layout.minimumWidth: page.toolbarFloor
+                    enabled: bridge.canScan || bridge.canLoadAndScan || bridge.canLoadNext || bridge.canFirstLoad || bridge.canConfirmScanner
+                    QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text !== ""
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: bridge.canScan ? qsTr("Scan (S)") : bridge.canLoadAndScan ? qsTr("Only when the holder is seated and latched: load it, then scan it (Enter)") : bridge.canLoadNext ? qsTr("Load next holder (L)") : ""
+                    onClicked: page.primaryAction()
+                }
+                QQC2.Button {
+                    objectName: "nextSectionButton"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    Layout.minimumWidth: page.toolbarFloor
+                    clip: true
+                    text: qsTr("Next section")
+                    visible: bridge.collection !== ""
+                    enabled: bridge.canFinishBox
+                    onClicked: bridge.finishBox(false)
+                }
+                QQC2.Button {
+                    objectName: "finishBoxButton"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    Layout.minimumWidth: page.toolbarFloor
+                    clip: true
+                    text: qsTr("Finish box")
+                    visible: bridge.collection !== ""
+                    enabled: bridge.canFinishBox
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: qsTr("Finish box (F)")
+                    onClicked: bridge.finishBox(true)
+                }
+                QQC2.Button {
+                    id: trayToggle
+                    objectName: "trayDrawerToggle"
+                    Layout.fillWidth: true
+                    // Below its full width it shrinks to the icon alone so it cannot starve the overflow button.
+                    readonly property real fullWidth: traysProbe.implicitWidth
+                    Layout.maximumWidth: fullWidth
+                    Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
+                    display: width < fullWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+                    clip: true
+                    text: qsTr("Trays")
+                    // Same button in text mode, hidden: its implicit width is the width the label needs.
+                    QQC2.Button { id: traysProbe; visible: false; font: trayToggle.font; text: trayToggle.text; icon.name: trayToggle.icon.name }
+                    icon.name: "view-list-details"
+                    visible: page.compact
+                    onClicked: trayDrawer.open()
+                }
+                QQC2.Button {
+                    id: inspectorToggle
+                    objectName: "inspectorDrawerToggle"
+                    text: qsTr("Inspector (%1)").arg(inspector.count)
+                    // Sized for a two-digit count so the toolbar does not jitter as the selection changes.
+                    readonly property real stableWidth: inspectorProbe.implicitWidth
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: stableWidth
+                    // Below its stable width it shrinks to the icon alone (the count is still in its accessible name).
+                    Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
+                    display: width < stableWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+                    clip: true
+                    QQC2.Button { id: inspectorProbe; visible: false; font: inspectorToggle.font; text: qsTr("Inspector (%1)").arg(99); icon.name: inspectorToggle.icon.name }
+                    icon.name: "document-properties"
+                    visible: !page.expanded
+                    onClicked: inspectorDrawer.open()
+                }
+                Kirigami.ActionToolBar {
+                    objectName: "secondaryActionToolBar"
+                    Layout.fillWidth: true
+                    // Leftover space only; never less than the overflow button, so "..." stays reachable.
+                    Layout.preferredWidth: 0
+                    Layout.minimumWidth: page.toolbarFloor
+                    alignment: Qt.AlignRight
+                    actions: [
+                        Kirigami.Action {
+                            objectName: "loadHelpButton"
+                            text: qsTr("How to load the scanner")
+                            icon.name: "help-contents"
+                            onTriggered: loadHelpDialog.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "acceptAllAction"
+                            text: qsTr("Accept all")
+                            icon.name: "dialog-ok-apply"
+                            enabled: !bridge.readonly && bridge.trays.rowCount() > 0
+                            onTriggered: bridge.acceptAll()
+                        },
+                        Kirigami.Action {
+                            objectName: "batchOrientationAction"
+                            text: qsTr("Batch orientation…")
+                            icon.name: "object-rotate-right"
+                            enabled: !bridge.readonly
+                            onTriggered: orientationDialog.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "exportAction"
+                            text: qsTr("Export…")
+                            tooltip: qsTr("Export (X)")
+                            icon.name: "document-export"
+                            enabled: !bridge.readonly && bridge.trays.rowCount() > 0
+                            onTriggered: exportDialog.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "freeSpaceAction"
+                            text: qsTr("Free disk space…")
+                            icon.name: "edit-clear-all"
+                            enabled: !bridge.readonly
+                            onTriggered: {
+                                bridge.requestFreeSpace();
+                                freeSpaceDialog.open();
+                            }
+                        },
+                        Kirigami.Action {
+                            objectName: "closeBatchAction"
+                            text: qsTr("Close batch")
+                            icon.name: "document-close"
+                            onTriggered: bridge.closeBatch()
+                        },
+                        Kirigami.Action {
+                            objectName: "themeAction"
+                            text: bridge.theme === "dark" ? qsTr("Theme: switch to Light") : qsTr("Theme: switch to Dark")
+                            icon.name: "preferences-desktop-theme"
+                            displayHint: Kirigami.DisplayHint.AlwaysHide
+                            onTriggered: bridge.setTheme(bridge.theme === "dark" ? "light" : "dark")
+                        },
+                        Kirigami.Action {
+                            objectName: "shortcutHelp"
+                            text: qsTr("Keyboard shortcuts…")
+                            icon.name: "input-keyboard"
+                            displayHint: Kirigami.DisplayHint.AlwaysHide
+                            onTriggered: shortcutsPopup.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "workflowSettingsAction"
+                            text: qsTr("Workflow settings…")
+                            icon.name: "configure"
+                            displayHint: Kirigami.DisplayHint.AlwaysHide
+                            onTriggered: workflowSettingsDialog.open()
                         }
-                    },
-                    Kirigami.Action {
-                        objectName: "closeBatchAction"
-                        text: qsTr("Close batch")
-                        icon.name: "document-close"
-                        onTriggered: bridge.closeBatch()
-                    },
-                    Kirigami.Action {
-                        objectName: "themeAction"
-                        text: bridge.theme === "dark" ? qsTr("Theme: switch to Light") : qsTr("Theme: switch to Dark")
-                        icon.name: "preferences-desktop-theme"
-                        displayHint: Kirigami.DisplayHint.AlwaysHide
-                        onTriggered: bridge.setTheme(bridge.theme === "dark" ? "light" : "dark")
-                    },
-                    Kirigami.Action {
-                        objectName: "shortcutHelp"
-                        text: qsTr("Keyboard shortcuts…")
-                        icon.name: "input-keyboard"
-                        displayHint: Kirigami.DisplayHint.AlwaysHide
-                        onTriggered: shortcutsPopup.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "workflowSettingsAction"
-                        text: qsTr("Workflow settings…")
-                        icon.name: "configure"
-                        displayHint: Kirigami.DisplayHint.AlwaysHide
-                        onTriggered: workflowSettingsDialog.open()
-                    }
-                ]
+                    ]
+                }
             }
         }
     }
