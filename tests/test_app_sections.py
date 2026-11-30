@@ -421,9 +421,8 @@ def test_the_new_section_is_never_published_with_the_old_tray(selected_tray, mon
     c = selected_tray
     during = (lambda: c.select_tray(1)) if click else (lambda: None)
     published = _finish_with_refresh(c, monkeypatch, False, during)
-    assert len(published) == 2  # the refresh right after the advance did run
-    assert ("b", 1) not in published
-    assert published[-1] == ("b", None)
+    assert published == [("a", 1), ("b", None)]  # nothing is published until the job ends
+    assert c.state().can_finish_box  # the first view of "b" already has its buttons
 
 
 @pytest.mark.parametrize("selected_tray", ["f"], indirect=True)
