@@ -15,7 +15,7 @@ from opticfilm_linux.app.selection import Selection
 from opticfilm_linux.app.state import Banner, LayoutCommit
 from opticfilm_linux.batch.metadata import checked_meta
 from opticfilm_linux.batch.model import BatchDefaults, SlotOrientation
-from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchLocked, BatchStore
+from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchStore
 from opticfilm_linux.output import Format, JpegSize
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 
@@ -116,11 +116,7 @@ class LifecycleCommands:
 
     def _open_directory(self, directory: Path, readonly: bool = False) -> None:
         """Runs on the command worker."""
-        try:
-            self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
-        except BatchLocked:
-            self._set(_locked_dir=directory)  # the window offers to open it read-only
-            raise
+        self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
 
     def close_batch(self) -> None:
         self._run_lifecycle(self._detach, "Could not close the batch")
@@ -166,7 +162,6 @@ class LifecycleCommands:
             self._reset_load_phase()
             self._reset_load_scan()
             self._forget_scan_openings()
-            self._locked_dir = None
         if session is not None:
             if session.poller is not None:
                 self._watch_poller = session.poller  # a read-only session keeps the earlier one

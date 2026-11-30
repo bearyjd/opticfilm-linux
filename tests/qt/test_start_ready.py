@@ -1,5 +1,7 @@
 """The window remembers what the controller says really happened, not what it last asked for."""
 
+import dataclasses
+import fcntl
 import os
 
 import pytest
@@ -25,6 +27,7 @@ from opticfilm_linux.app.qt import settings as settings_module
 from opticfilm_linux.app.qt.app import create_engine, scanner_factory
 from opticfilm_linux.app.qt.bridge import Bridge
 from opticfilm_linux.app.qt.images import PreviewProvider
+from opticfilm_linux.batch import store as store_module
 from opticfilm_linux.batch.store import BatchStore
 
 qapp = smoke.qapp
@@ -93,6 +96,92 @@ def test_the_locked_banner_opens_the_locked_batch_read_only(window, tmp_path):
         smoke._wait(bridge, lambda: bridge.hasBatch)
         assert bridge.readonly and _recent(prefs) == [locked]
         assert last_writable(prefs) is None
+    finally:
+        holder.close()
+
+
+@pytest.fixture
+def banner_window(qapp, sweep600_dir):
+    bridge, engine = _build(sweep600_dir, MemoryPrefs())
+    yield bridge, engine.rootObjects()[0]
+    bridge.shutdown()
+    engine.deleteLater()
+
+
+def _locked_banner(bridge, root, action, folder):
+    """Run ``action``, wait for the locked banner about ``folder``, and for its button."""
+    action()
+    _drain(bridge)
+    smoke._wait(bridge, lambda: str(folder) in bridge.bannerDetail and bridge.bannerLocked)
+    smoke._wait(bridge, lambda: smoke._prop(root, "bannerReadonly", "visible") is True)
+
+
+def _opens_read_only(bridge, root, folder):
+    smoke._click(root, "bannerReadonly")
+    smoke._wait(bridge, lambda: bridge.hasBatch)
+    assert bridge.readonly and bridge._state.batch_dir == folder
+
+
+def test_the_locked_button_still_works_after_a_close(banner_window, tmp_path):
+    bridge, root = banner_window
+    locked = _stored(tmp_path / "Locked")
+    holder = BatchStore.open(locked)
+    try:
+        _locked_banner(bridge, root, lambda: bridge.openBatch(str(locked), False), locked)
+        bridge.closeBatch()  # the banner stays, so its button must keep working
+        _drain(bridge)
+        bridge.poll()
+        assert bridge.bannerLocked
+        _opens_read_only(bridge, root, locked)
+    finally:
+        holder.close()
+
+
+def test_a_locked_create_offers_its_own_folder(banner_window, tmp_path, monkeypatch):
+    bridge, root = banner_window
+    earlier, raced = _stored(tmp_path / "Earlier"), tmp_path / "Raced"
+    holders = [BatchStore.open(earlier)]
+    acquire = store_module._acquire_lock
+
+    def another_creator_first(folder):
+        monkeypatch.setattr(store_module, "_acquire_lock", acquire)
+        holders.append(BatchStore.create(folder, folder.name))  # and keeps it open
+        return acquire(folder)
+
+    parent = QUrl.fromLocalFile(str(tmp_path)).toString()
+    try:
+        _locked_banner(bridge, root, lambda: bridge.openBatch(str(earlier), False), earlier)
+        monkeypatch.setattr(store_module, "_acquire_lock", another_creator_first)
+        _locked_banner(bridge, root, lambda: bridge.newBatch(parent, "Raced", "", "", 600), raced)
+        assert bridge._state.locked_dir == raced  # never the folder of the earlier banner
+        _opens_read_only(bridge, root, raced)
+    finally:
+        for holder in holders:
+            holder.close()
+
+
+def test_a_create_in_a_held_empty_folder_has_a_button_that_answers(banner_window, tmp_path):
+    bridge, root = banner_window
+    held = tmp_path / "Held"
+    held.mkdir()
+    parent = QUrl.fromLocalFile(str(tmp_path)).toString()
+    with open(held / "batch.lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _locked_banner(bridge, root, lambda: bridge.newBatch(parent, "Held", "", "", 600), held)
+        smoke._click(root, "bannerReadonly")
+        smoke._wait(bridge, lambda: "batch not found" in bridge.bannerMessage)
+        assert not bridge.hasBatch and not bridge.bannerLocked
+
+
+def test_the_read_only_button_is_hidden_without_a_folder(banner_window, tmp_path):
+    bridge, root = banner_window
+    locked = _stored(tmp_path / "Locked")
+    holder = BatchStore.open(locked)
+    try:
+        _locked_banner(bridge, root, lambda: bridge.openBatch(str(locked), False), locked)
+        bridge._apply(dataclasses.replace(bridge._state, locked_dir=None))
+        assert bridge.bannerLocked and not bridge.canOpenLastReadonly
+        assert smoke._prop(root, "bannerReadonly", "visible") is False
     finally:
         holder.close()
 

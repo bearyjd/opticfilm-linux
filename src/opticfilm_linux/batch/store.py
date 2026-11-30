@@ -32,6 +32,10 @@ class BatchError(ValueError):
 class BatchLocked(BatchError):
     """Another program or window holds this batch open for writing."""
 
+    def __init__(self, message: str, directory: Path) -> None:
+        super().__init__(message)
+        self.directory = directory
+
 
 class BatchStore:
     """One batch folder. A writer holds an exclusive lock on the folder for as long as it is open,
@@ -258,9 +262,8 @@ def _acquire_lock(directory: Path):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
         handle.close()
-        raise BatchLocked(
-            f"this batch is in use by another program or window; close it first ({directory})"
-        ) from exc
+        message = f"this batch is in use by another program or window; close it first ({directory})"
+        raise BatchLocked(message, directory) from exc
     return handle
 
 

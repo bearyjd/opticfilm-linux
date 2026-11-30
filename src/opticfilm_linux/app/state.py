@@ -282,7 +282,7 @@ class AppState:
     banner_can_close: bool = False  # a scanner problem banner may offer Close batch
     batch_dir: Path | None = None  # the open batch's folder
     attached: tuple[Attach, ...] = ()  # the latest attaches, oldest first; kept after a close
-    locked_dir: Path | None = None  # the last open was refused: this folder is held elsewhere
+    locked_dir: Path | None = None  # an open or create was refused: this folder is held elsewhere
     layout_commit: LayoutCommit | None = None  # kept after a close
 
 

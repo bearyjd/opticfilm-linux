@@ -319,6 +319,13 @@ class Bridge(WorkflowBridge):
     bannerLocked = _p(  # noqa: N815
         bool, changed, lambda s, _: bool(s.banner and s.banner.detail.startswith(LOCKED_PREFIX))
     )
+    canOpenLastReadonly = _p(  # noqa: N815
+        bool,
+        changed,
+        lambda s, _: bool(
+            s.banner and s.banner.detail.startswith(LOCKED_PREFIX) and s.locked_dir is not None
+        ),
+    )
     hasExport = _p(bool, changed, lambda s, _: s.export is not None)  # noqa: N815
     exportRunning = _p(bool, changed, lambda s, _: bool(s.export and s.export.running))  # noqa: N815
     exportFinished = _p(bool, changed, lambda s, _: bool(s.export and s.export.finished))  # noqa: N815

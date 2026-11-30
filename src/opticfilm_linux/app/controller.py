@@ -326,7 +326,8 @@ class Controller(
             try:
                 job()
             except BatchLocked as exc:
-                self._set(_banner=Banner("This batch is open in another window", _locked(exc)))
+                banner = Banner("This batch is open in another window", _locked(exc))
+                self._set(_banner=banner, _locked_dir=exc.directory)  # offered read-only
             except (BatchError, ManifestFormatError, OSError, ValueError, LookupError) as exc:
                 self._set(_banner=Banner(f"{message}: {exc}", f"{type(exc).__name__}: {exc}"))
             except Exception as exc:  # last resort: a banner beats a silent dead worker
@@ -445,6 +446,7 @@ class Controller(
             self._selection_order = order
             self._manifest = manifest
             self._banner = None
+            self._locked_dir = None  # goes with the banner that offered it
             self._updating = frozenset()
             self._progress = {}
             self._scan_started = {}
