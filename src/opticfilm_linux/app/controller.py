@@ -147,6 +147,7 @@ class Controller(
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
+        self._section_closing = False  # a section is being closed: publish no refresh
         self._selection = Selection()
         self._selection_order = ()
         self._manifest = None  # last manifest a refresh read; selection gestures patch from it
@@ -602,8 +603,9 @@ class Controller(
             session, manifest, raw_pending, self._raw_recoverable
         )
         with self._lock:
-            if session is not self._session or selected != self._selected:
-                return  # the batch or tray changed while we were polling; the next refresh will do
+            changed = session is not self._session or selected != self._selected
+            if changed or self._section_closing:
+                return  # batch, tray or section changed while we polled; the next refresh will do
             self._prune_selection(manifest)
             self._update_holder_status(session, status, sequence)
             self._publish_state(

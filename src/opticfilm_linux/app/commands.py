@@ -105,8 +105,7 @@ class ReviewCommands:
                     raise BatchError(refusal)
                 if session is None:
                     raise BatchError("no batch is open")
-                advance_section(session.store, next_box=next_box)
-                self._set(_selected=None)  # first: the new section shows no old tray
+                self._close_section(session.store, next_box)
                 self._commit_layout(session.store)
             finally:
                 release()
@@ -116,6 +115,16 @@ class ReviewCommands:
             future = self._run_writer(job, "Could not finish the section")
         finally:
             self._track(future, release)  # also release when writer validation skips the job
+
+    def _close_section(self, store: BatchStore, next_box: bool) -> None:
+        """Advance, then drop the selection. No refresh is published in between, so the new
+        section never shows an old tray; a refused advance leaves the selection alone."""
+        self._set(_section_closing=True)
+        try:
+            advance_section(store, next_box=next_box)
+            self._set(_selected=None, _section_closing=False)  # one lock: both or neither
+        finally:
+            self._set(_section_closing=False)
 
     def select_tray(self, number: int) -> None:
         self._set(_selected=number)

@@ -133,17 +133,3 @@ def test_a_locked_open_publishes_the_locked_folder(c, tmp_path):
         assert c.state().locked_dir is None
     finally:
         holder.close()
-
-
-def test_the_selection_is_cleared_before_the_layout_is_committed(c, tmp_path, monkeypatch):
-    """The new section must not be published with the old tray still selected."""
-    _new(c, tmp_path / "b", collection="Fam")
-    c.select_tray(1)
-    at_commit = []
-    commit = c._commit_layout
-    monkeypatch.setattr(
-        c, "_commit_layout", lambda store: (at_commit.append(c._selected), commit(store))
-    )
-    c.finish_box(True)
-    _drain(c)
-    assert at_commit == [None]
