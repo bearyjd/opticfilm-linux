@@ -160,17 +160,18 @@ def test_a_locked_create_offers_its_own_folder(banner_window, tmp_path, monkeypa
             holder.close()
 
 
-def test_a_create_in_a_held_empty_folder_has_a_button_that_answers(banner_window, tmp_path):
+def test_a_create_in_a_held_empty_folder_offers_no_button(banner_window, tmp_path):
     bridge, root = banner_window
     held = tmp_path / "Held"
     held.mkdir()
     parent = QUrl.fromLocalFile(str(tmp_path)).toString()
     with open(held / "batch.lock", "w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        _locked_banner(bridge, root, lambda: bridge.newBatch(parent, "Held", "", "", 600), held)
-        smoke._click(root, "bannerReadonly")
-        smoke._wait(bridge, lambda: "batch not found" in bridge.bannerMessage)
-        assert not bridge.hasBatch and not bridge.bannerLocked
+        bridge.newBatch(parent, "Held", "", "", 600)
+        _drain(bridge)
+        smoke._wait(bridge, lambda: bridge.bannerLocked)
+        assert bridge._state.locked_dir is None  # there is no batch to read yet
+        assert smoke._prop(root, "bannerReadonly", "visible") is False
 
 
 def test_the_read_only_button_is_hidden_without_a_folder(banner_window, tmp_path):
@@ -311,6 +312,9 @@ def test_reopen_with_nothing_remembered_does_nothing(window):
     assert bridge._controller._lifecycle_pending == 0
 
 
+APP_NAMES = ("applicationName", "organizationName", "applicationDisplayName", "desktopFileName")
+
+
 def _isolate_main(monkeypatch, tmp_path):
     """``main()`` must reach no real preference, systemd unit, signal handler or scanner."""
     ini = str(tmp_path / "settings.ini")
@@ -339,9 +343,18 @@ def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monke
         started.append(self)
         start(self)
 
+    engines = []
+
+    def kept_engine(*args, **kwargs):
+        engine, warnings = create_engine(*args, **kwargs)
+        engines.append(engine)
+        return engine, warnings
+
+    monkeypatch.setattr(app_module, "create_engine", kept_engine)
     monkeypatch.setattr(Bridge, "start", spy_start)
     monkeypatch.setattr(Bridge, "reopenLast", lambda self: reopened.append(self))
     monkeypatch.setattr(type(QApplication.instance()), "exec", lambda *_: ran.append(1) or 0)
+    names = {name: getattr(qapp, name)() for name in APP_NAMES}
     try:
         assert app_module.main(["--fake", str(sweep600_dir)]) == 0
         assert len(started) == 1 and reopened == []
@@ -351,3 +364,8 @@ def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monke
         for bridge in started:
             bridge._timer.stop()
             bridge.shutdown()
+        for engine in engines:
+            engine.deleteLater()
+        # one application serves every test: its names decide which settings file Qt uses
+        for name, value in names.items():
+            getattr(qapp, "set" + name[0].upper() + name[1:])(value)

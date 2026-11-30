@@ -58,7 +58,7 @@ from opticfilm_linux.batch.model import (
     TrayStage,
 )
 from opticfilm_linux.batch.runner import BatchRunner
-from opticfilm_linux.batch.store import BatchError, BatchLocked, BatchStore
+from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchLocked, BatchStore
 from opticfilm_linux.scanner.base import BUTTON_STATUSES, HolderControl, Scanner, ScannerStatus
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 from opticfilm_linux.scanner.select import auto_eject_enabled, next_strip_enabled
@@ -327,7 +327,8 @@ class Controller(
                 job()
             except BatchLocked as exc:
                 banner = Banner("This batch is open in another window", _locked(exc))
-                self._set(_banner=banner, _locked_dir=exc.directory)  # offered read-only
+                held = exc.directory if (exc.directory / MANIFEST_FILE).is_file() else None
+                self._set(_banner=banner, _locked_dir=held)  # a batch to offer read-only
             except (BatchError, ManifestFormatError, OSError, ValueError, LookupError) as exc:
                 self._set(_banner=Banner(f"{message}: {exc}", f"{type(exc).__name__}: {exc}"))
             except Exception as exc:  # last resort: a banner beats a silent dead worker
