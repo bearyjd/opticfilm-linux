@@ -199,35 +199,37 @@ Spec item 6.
 - Main button: "Scan" when the scanner was ready with a loaded holder as the batch was closed, otherwise "Create batch" with a note. The label does not change while the form is open (the start page has no scanner session). Only a click on a button labelled "Scan" carries a scan.
 
 **Files:**
-- Modify: `app/state.py`: `AppState.switch_carry: SwitchCarry | None`, `lifecycle_finished: int = 0`; frozen `SwitchCarry(path: Path, readonly: bool, scan_ready: bool, defaults: BatchDefaults, section_size: int)`. Publish both also with no batch open.
+- Modify: `app/state.py`: `AppState.switch_carry: SwitchCarry | None`, `lifecycle_finished: int = 0`, `created: Created | None`; frozen `SwitchCarry(path: Path, readonly: bool, scan_ready: bool, defaults: BatchDefaults, section_size: int)` and `Created(ticket: int, batch_session: int)`. Publish all also with no batch open.
 - Modify: `app/lifecycle_commands.py`: `_run_lifecycle` returns a ticket (a counting number; `0` when refused for a running holder move) and `_lifecycle_finished` increments the published count; `open_batch`, `close_batch` and `new_batch` return it; `new_batch(..., base: BatchDefaults | None = None)`, the form's values applied over `base` with `dataclasses.replace`; `switch_close(expected_session: int) -> int`.
-- Modify: `app/controller.py`: field `_switch_carry`, cleared by `_detach`.
-- Create: `app/qt/switch_bridge.py`: slots `switchCollection()`, `cancelSwitchCollection()`, the scan token, property `switchCarry` (`QVariantMap` from `state.switch_carry`, empty when none), property `creating: bool`; `newBatch` passes `base` while switching.
+- Modify: `app/controller.py`: fields `_switch_carry` and `_created`. `_detach(carry=None)` assigns `_switch_carry = carry` **in the same critical section that clears the session**, so no published state ever shows no batch without its carry. `_created` is set by a `new_batch` job only after its own attach succeeded; a failed create leaves no entry for its ticket.
+- Create: `app/qt/switch_bridge.py`: slots `switchCollection()`, `cancelSwitchCollection()`, `armSwitchScan()`, the scan token, property `switchCarry` (`QVariantMap` from `state.switch_carry`, empty when none), property `creating: bool`; `newBatch` passes `base` while switching.
 - Modify: `qt/bridge.py`: `_apply` ends by handling the token; the owner actions listed below drop it.
 - Modify: `qml/MainPage.qml`: header button `switchCollectionButton`, `qsTr("Switch collection…")`, beside `finishBoxButton`; action `switchCollectionAction` beside `closeBatchAction`. Gated no more than Close batch.
-- Modify: `qml/StartPage.qml`, `qml/SlotRow.qml` (initial rotation and mirror properties): each control takes its starting value from `bridge.switchCarry` when switching and from today's source otherwise, in its own completion handler (child completion order is not relied on); `fillName()` uses the collection text; button text "Scan"/"Create batch", disabled while `bridge.creating`; label `switchNotReady` (`qsTr("Creates the batch. The scanner is not ready, so nothing is scanned.")`); button `switchCollectionCancel`, `qsTr("Back to %1")`. If the file would reach 800 lines, move the carry logic to `SwitchCarry.qml`.
+- Modify: `qml/StartPage.qml`, `qml/SlotRow.qml` (initial rotation and mirror properties): each control takes its starting value from `bridge.switchCarry` when switching and from today's source otherwise, in its own completion handler (child completion order is not relied on); `fillName()` uses the collection text; button text "Scan"/"Create batch", disabled while `bridge.creating`; on click, only when the button is showing "Scan", it calls `bridge.armSwitchScan()` immediately before `bridge.newBatch(...)`; label `switchNotReady` (`qsTr("Creates the batch. The scanner is not ready, so nothing is scanned.")`); button `switchCollectionCancel`, `qsTr("Back to %1")`. If the file would reach 800 lines, move the carry logic to `SwitchCarry.qml`.
 - Test: `tests/test_app_switch.py`, `tests/qt/test_switch_collection.py` (new).
 
 **Behaviour**
 - `switchCollection()`: flush pending edits, then `controller.switch_close(self._state.batch_session)`.
-- `switch_close(expected_session)`: a lifecycle job on the command worker, so edits queued earlier are committed first. If the open session is not `expected_session`, do nothing but show `"The batch changed. Press Switch collection again."`. Otherwise read the folder, `store.snapshot().defaults`, section size, access mode and `can_scan` from the open session, detach, and then set `_switch_carry`. A plain close, an open or a create clears it, so the switch form can only describe the batch that was just closed.
+- `switch_close(expected_session)`: a lifecycle job on the command worker, so edits queued earlier are committed first. If the open session is not `expected_session`, do nothing but show `"The batch changed. Press Switch collection again."`. Otherwise read the folder, `store.snapshot().defaults`, section size, access mode and `can_scan` from the open session, and pass the carry to `_detach`. A plain close, an open or a create clears it, so the switch form can only describe the batch that was just closed.
 - Parent folder on the form: `carry.path.parent`.
 - `cancelSwitchCollection()`: open `carry.path` with `carry.readonly`. A locked or missing batch shows today's banner.
 - `newBatch`: ignored while `creating`. Sets `creating` and keeps the ticket; `creating` ends when `state.lifecycle_finished >= ticket` (success or failure), or at once for ticket `0`.
-- Scan token (only when switching and `carry.scan_ready`): `{folder, ticket, expires: None}`, all on the Qt thread. In `_apply`:
+- Scan token (only when `newBatch` consumes an arm from `armSwitchScan`; the intent is the label the owner clicked, never read from the carry): `{ticket, expires: None}`, all on the Qt thread. In `_apply`:
   - until `lifecycle_finished >= ticket`: nothing;
-  - then, the open batch must be `batch_dir == folder`, writable and the latest attach, else drop the token silently (a failed create already shows its banner);
+  - then, `state.created` must carry this ticket and `state.batch_session` must equal its session, writable; else drop the token silently (a failed create already shows its banner, and another batch of the same folder is never the click's batch);
   - on the first such state set `expires = now + STATUS_TIMEOUT_S` (injectable bridge clock; no timeout changes);
-  - if `can_scan`: clear the token **first**, then call the ordinary `self.scan()` once;
-  - else if the scanner status is anything but unknown, or `expires` passed: clear it and show `"Batch created. The scanner is not ready, so nothing was scanned. Press Scan when it is."`;
+  - if `expires` passed: clear it and show the banner below, even if this state can scan;
+  - else if `can_scan`: clear the token **first**, then call the ordinary `self.scan()` once;
+  - else if the scanner status is anything but unknown: clear it and show `"Batch created. The scanner is not ready, so nothing was scanned. Press Scan when it is."`;
   - `scan_pending` already true: clear it silently.
-- The token is dropped synchronously by `closeBatch`, `switchCollection`, `cancelSwitchCollection`, `openBatch`, `openLastReadonly`, `newBatch`, `scan`, `rescan`, `loadAndScan`, `loadNextHolder`, `ejectHolder`, `firstLoad`, `finishBox` and `shutdown`. Because these and `_apply` share the Qt thread, a click either cancels the token or follows an already reserved scan, exactly as after pressing Scan.
+- The arm and the token are dropped synchronously by `closeBatch`, `switchCollection`, `cancelSwitchCollection`, `openBatch`, `openLastReadonly`, `newBatch`, `scan`, `rescan`, `loadAndScan`, `loadNextHolder`, `ejectHolder`, `firstLoad`, `finishBox` and `shutdown`. Because these and `_apply` share the Qt thread, a click either cancels the token or follows an already reserved scan, exactly as after pressing Scan.
 - The scan's freshness check is the main Scan button's own: a new session has a new scanner and a status poller that starts unknown.
 
 - [ ] **Step 1: Write failing controller tests**
 
 `switch_close` publishes the carry with the defaults after an orientation change queued just before it; a stale session number closes nothing and publishes no carry; refused while a holder move is reserved (ticket `0`); a plain close, open and create clear the carry; read-only and not-ready batches give `readonly` and `scan_ready` accordingly.
-`lifecycle_finished` reaches the ticket after success and after failure, and the attach is visible in the same state.
+`lifecycle_finished` reaches the ticket after success and after failure, and the attach and `created` are visible in the same state; a failed create publishes no `created` for its ticket.
+With `_detach` held after the session is cleared (a gated runner stop), the published state with no batch already has the carry.
 `base` with `infrared=False, mode="negative", grain_strength=0.7` and form dpi 600: all four in the manifest.
 
 - [ ] **Step 2: Write failing Qt tests** (recording fake scanner; polling gated for the races)
@@ -238,7 +240,9 @@ Create keeps: a custom dpi 1800, a slot 5 entry, a slot rotation equal to the ba
 Ready: button "Scan"; a click creates and scans exactly once, tray 1 of the new batch; a double click creates once and scans once.
 Not ready at switch: "Create batch", and no scan even if the scanner becomes ready on the form.
 Ready at switch but the new session answers NOT_READY, ERROR, INTERRUPTED, NOT_CONNECTED or BUSY: batch open, banner, no scan, none later when it becomes READY.
-No answer before the deadline, then READY: no scan.
+No answer before the deadline, then READY: no scan, also when READY is the first state seen after the deadline.
+A second window created and closed the same folder, the owner opens it from recents and then the pending create fails on its export folder, with polling held across both: no scan.
+A click on "Create batch" never scans.
 Each owner action in the drop list, performed between the click and the answer, leaves no switch scan (parametrized); `scan` then gives exactly one scan.
 Failed create (folder already holding a manifest; auto export into a folder inside the batch): button enabled again, no scan, a following plain create sends none.
 No load or eject call from the switch with auto eject off; with it on, the same eject as an ordinary scan.
@@ -271,6 +275,8 @@ Switch and Cancel send no holder commands. Plain new batch never scans.
 - The parent folder is not prefilled if the last batch itself was moved or deleted.
 - A prefilled folder is not re-verified at Create: a drive swapped or unplugged while the form is open can receive the new batch at the same path.
 - The existing recent-batches list still checks each path on the window thread; a stalled drive can delay the start page.
+- With two app windows, the one that notices its attach last decides which batch reopens at the next start.
+- If the scanner answers "not ready" and then "ready" between two window polls, the switch form's click still scans, within its deadline.
 - The write check at open proves only that the folder accepts a new file; other save failures still surface at the first save.
 - Switch collection clears notes, description and date along with the fields the owner named.
 - The switch form's button label reflects readiness at the moment of switching; the scan itself needs the new session to report it can scan.
