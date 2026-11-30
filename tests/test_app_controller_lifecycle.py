@@ -1,11 +1,16 @@
 """Batch changes reserve scanner ownership while draining background jobs."""
 
+import dataclasses
 import threading
 
 import pytest
 
 from controller_helpers import open_new, wait_until
-from test_app_controller_holder import build  # noqa: F401
+from opticfilm_linux.app.controller import Controller
+from opticfilm_linux.batch.model import TrayRecord, TrayStage
+from opticfilm_linux.batch.store import BatchStore
+from opticfilm_linux.scanner.base import ScannerStatus
+from test_app_controller_holder import RecordingScanner, build  # noqa: F401
 
 
 @pytest.mark.parametrize("change", ["close", "open", "new"])
@@ -83,3 +88,42 @@ def test_unsubmitted_batch_change_releases_reservation(build):  # noqa: F811 - i
     c._command.shutdown()
     c.close_batch()
     assert c._lifecycle_pending == 0
+
+
+class ScanRecordingScanner(RecordingScanner):
+    def scan_holder(self, settings):
+        self.calls.append("scan_holder")
+        return super().scan_holder(settings)
+
+
+def _interrupted_batch(directory):
+    """A batch on disk whose only tray was left in the middle of a scan."""
+    with BatchStore.create(directory, "Cut off") as store:
+        tray = TrayRecord(number=1, stage=TrayStage.SCANNING)
+        store.update(lambda m: dataclasses.replace(m, trays=(tray,)))
+    return directory
+
+
+def _open_interrupted(sweep_dir, directory, command):
+    """Open an interrupted batch with ``command``: what the window shows, and the scanner calls."""
+    scanner = ScanRecordingScanner(sweep_dir, (ScannerStatus.READY,))
+    c = Controller(lambda _dpi: scanner, next_strip=True)
+    try:
+        getattr(c, command)(_interrupted_batch(directory))
+        wait_until(c, lambda: c.state().batch_dir == directory and c.state().can_eject)
+        c._command.submit(lambda: None).result(10)
+        c._holder_pool.submit(lambda: None).result(10)
+        state = c.state()
+        assert not state.readonly
+        trays = [(t.number, t.stage, t.error) for t in state.trays]
+    finally:
+        c.shutdown()
+    return (trays, state.banner), scanner.calls
+
+
+def test_reopen_sends_no_holder_commands(sweep600_dir, tmp_path):
+    opened, open_calls = _open_interrupted(sweep600_dir, tmp_path / "open", "open_batch")
+    reopened, calls = _open_interrupted(sweep600_dir, tmp_path / "reopen", "reopen_batch")
+    assert calls == open_calls == []
+    assert reopened == opened
+    assert reopened[0][0][1] is TrayStage.FAILED

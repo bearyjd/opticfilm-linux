@@ -1,12 +1,15 @@
 """The window remembers what the controller says really happened, not what it last asked for."""
 
+import os
+
 import pytest
 
 pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
 import test_qt_smoke as smoke
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QObject, QSettings, QUrl
+from PySide6.QtWidgets import QApplication
 
 from opticfilm_linux.app.controller import Controller
 from opticfilm_linux.app.prefs import (
@@ -15,7 +18,10 @@ from opticfilm_linux.app.prefs import (
     layout_defaults,
     recent_batches,
     remember_layout,
+    remember_writable,
 )
+from opticfilm_linux.app.qt import app as app_module
+from opticfilm_linux.app.qt import settings as settings_module
 from opticfilm_linux.app.qt.app import create_engine, scanner_factory
 from opticfilm_linux.app.qt.bridge import Bridge
 from opticfilm_linux.app.qt.images import PreviewProvider
@@ -138,3 +144,121 @@ def test_opening_does_not_rewrite_layout(window, tmp_path):
     _drain(bridge)
     smoke._wait(bridge, lambda: bridge.hasBatch)
     assert layout_defaults(prefs) == before
+
+
+def _reopen(bridge, prefs, directory):
+    remember_writable(prefs, directory)
+    bridge.reopenLast()
+    _drain(bridge)
+    smoke._wait(bridge, lambda: bridge.hasBatch or bridge.hasBanner)
+
+
+def test_reopen_last_opens_writable_and_shows_main_page(qapp, sweep600_dir, tmp_path):
+    prefs = MemoryPrefs()
+    bridge, engine = _build(sweep600_dir, prefs)
+    try:
+        root = engine.rootObjects()[0]
+        assert root.findChild(QObject, "startPage") is not None
+        _reopen(bridge, prefs, _stored(tmp_path / "Last"))
+        assert bridge.hasBatch and not bridge.readonly and bridge.batchName == "Last"
+        smoke._wait(bridge, lambda: root.findChild(QObject, "mainPage") is not None)
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
+def test_reopen_missing_batch_explains(window, tmp_path):
+    bridge, prefs = window
+    _reopen(bridge, prefs, tmp_path / "Gone")
+    assert not bridge.hasBatch and not bridge.bannerLocked
+    assert bridge.bannerMessage == (
+        "The last batch, Gone, could not be found. Open another or create one."
+    )
+    assert not (tmp_path / "Gone").exists()  # a reopen never creates anything
+
+
+def test_reopen_locked_batch_stays_on_start_page(window, tmp_path):
+    bridge, prefs = window
+    locked = _stored(tmp_path / "Locked")
+    holder = BatchStore.open(locked)
+    try:
+        _reopen(bridge, prefs, locked)
+        assert bridge.bannerLocked and not bridge.hasBatch
+        assert bridge._state.locked_dir == locked and bridge._state.attached == ()
+    finally:
+        holder.close()
+
+
+def test_reopen_unreadable_manifest_stays_on_start_page(window, tmp_path):
+    bridge, prefs = window
+    broken = _stored(tmp_path / "Broken")
+    (broken / "batch.json").write_text("{garbage")
+    _reopen(bridge, prefs, broken)
+    assert not bridge.hasBatch and bridge.bannerMessage.startswith("Could not open the batch")
+    BatchStore.create(tmp_path / "Other", "Other").close()  # nothing else is disturbed
+    assert (broken / "batch.json").read_text() == "{garbage"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write in a read-only folder")
+def test_reopen_unwritable_batch_stays_on_start_page(window, tmp_path):
+    bridge, prefs = window
+    fixed = _stored(tmp_path / "Fixed")
+    BatchStore.open(fixed).close()  # the lock file exists and stays writable
+    fixed.chmod(0o555)
+    try:
+        _reopen(bridge, prefs, fixed)
+        assert not bridge.hasBatch and not bridge.bannerLocked
+        assert "cannot write in the batch folder" in bridge.bannerMessage
+    finally:
+        fixed.chmod(0o755)
+
+
+def test_reopen_with_nothing_remembered_does_nothing(window):
+    bridge, _prefs = window
+    bridge.reopenLast()
+    _drain(bridge)
+    bridge.poll()
+    assert not bridge.hasBatch and not bridge.hasBanner
+    assert bridge._controller._lifecycle_pending == 0
+
+
+def _isolate_main(monkeypatch, tmp_path):
+    """``main()`` must reach no real preference, systemd unit, signal handler or scanner."""
+    ini = str(tmp_path / "settings.ini")
+    stored = settings_module.QSettingsPrefs
+
+    def no_scanner(_dpi):
+        raise AssertionError("no scanner may be opened")
+
+    monkeypatch.setattr(
+        settings_module,
+        "QSettingsPrefs",
+        lambda: stored(QSettings(ini, QSettings.Format.IniFormat)),
+    )
+    monkeypatch.setattr(app_module, "scanner_factory", lambda _fake: no_scanner)
+    monkeypatch.setattr(app_module, "EjectWatch", lambda: None)
+    monkeypatch.setattr(app_module, "install_signal_cleanup", lambda: None)
+    monkeypatch.setenv(app_module.WINDOW_SIZE_ENV, "1220x780")
+
+
+def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monkeypatch):
+    _isolate_main(monkeypatch, tmp_path)
+    started, reopened, ran = [], [], []
+    start = Bridge.start
+
+    def spy_start(self):
+        started.append(self)
+        start(self)
+
+    monkeypatch.setattr(Bridge, "start", spy_start)
+    monkeypatch.setattr(Bridge, "reopenLast", lambda self: reopened.append(self))
+    monkeypatch.setattr(type(QApplication.instance()), "exec", lambda *_: ran.append(1) or 0)
+    try:
+        assert app_module.main(["--fake", str(sweep600_dir)]) == 0
+        assert len(started) == 1 and reopened == []
+        assert app_module.main([]) == 0
+        assert len(started) == 2 and reopened == [started[1]] and len(ran) == 2
+    finally:
+        for bridge in started:
+            bridge._timer.stop()
+            bridge.shutdown()

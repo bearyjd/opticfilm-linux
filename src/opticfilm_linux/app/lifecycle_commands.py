@@ -15,7 +15,7 @@ from opticfilm_linux.app.selection import Selection
 from opticfilm_linux.app.state import Banner, LayoutCommit
 from opticfilm_linux.batch.metadata import checked_meta
 from opticfilm_linux.batch.model import BatchDefaults, SlotOrientation
-from opticfilm_linux.batch.store import BatchError, BatchLocked, BatchStore
+from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchLocked, BatchStore
 from opticfilm_linux.output import Format, JpegSize
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 
@@ -95,14 +95,32 @@ class LifecycleCommands:
             )
 
     def open_batch(self, directory: Path, readonly: bool = False) -> None:
+        self._run_lifecycle(
+            lambda: self._open_directory(directory, readonly), "Could not open the batch"
+        )
+
+    def reopen_batch(self, directory: Path) -> None:
+        """Open the batch last written to again: never create one, never fall back to reading."""
+
         def job() -> None:
-            try:
-                self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
-            except BatchLocked:
-                self._set(_locked_dir=directory)  # the window offers to open it read-only
-                raise
+            if not (directory / MANIFEST_FILE).is_file():
+                text = (
+                    f"The last batch, {directory.name}, could not be found. "
+                    "Open another or create one."
+                )
+                self._set(_banner=Banner(text))
+                return
+            self._open_directory(directory)
 
         self._run_lifecycle(job, "Could not open the batch")
+
+    def _open_directory(self, directory: Path, readonly: bool = False) -> None:
+        """Runs on the command worker."""
+        try:
+            self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
+        except BatchLocked:
+            self._set(_locked_dir=directory)  # the window offers to open it read-only
+            raise
 
     def close_batch(self) -> None:
         self._run_lifecycle(self._detach, "Could not close the batch")

@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from opticfilm_linux.batch import store as store_module
 from opticfilm_linux.batch.manifest import ManifestFormatError, from_json
 from opticfilm_linux.batch.model import BatchDefaults, BatchManifest, TrayRecord, TrayStage
 from opticfilm_linux.batch.store import BatchError, BatchStore
@@ -266,3 +267,47 @@ def test_create_reopen_preserves_new_and_explicit_dpi(tmp_path, dpi):
         assert reopened.snapshot().defaults.dpi == dpi
     finally:
         reopened.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write in a read-only folder")
+def test_open_refuses_folder_that_cannot_be_written(tmp_path):
+    _store(tmp_path).close()
+    directory = tmp_path / "batch"
+    BatchStore.open(directory).close()
+    assert not list(directory.glob(".write-check-*"))
+    mode = stat.S_IMODE(directory.stat().st_mode)
+    directory.chmod(mode & ~0o222)
+    try:
+        for _attempt in range(2):  # the lock is released: refused again, never "in use"
+            with pytest.raises(BatchError, match="cannot write in the batch folder"):
+                BatchStore.open(directory)
+        assert BatchStore.open(directory, readonly=True).snapshot().name
+    finally:
+        directory.chmod(mode)
+    BatchStore.open(directory).close()
+
+
+def test_second_creator_cannot_overwrite_a_batch(tmp_path, monkeypatch):
+    directory = tmp_path / "batch"
+    acquire = store_module._acquire_lock
+    written = []
+
+    def held_before_the_lock(folder):
+        monkeypatch.setattr(store_module, "_acquire_lock", acquire)  # only creator A waits
+        BatchStore.create(folder, name="B").close()
+        written.append((folder / "batch.json").read_bytes())
+        return acquire(folder)
+
+    monkeypatch.setattr(store_module, "_acquire_lock", held_before_the_lock)
+    with pytest.raises(BatchError, match="a batch already exists"):
+        BatchStore.create(directory, name="A")
+    assert written == [(directory / "batch.json").read_bytes()]
+    with BatchStore.open(directory) as reopened:  # A released the lock
+        assert reopened.snapshot().name == "B"
+
+
+def test_create_in_an_existing_empty_folder_works(tmp_path):
+    directory = tmp_path / "empty"
+    directory.mkdir()
+    BatchStore.create(directory, name="Trips").close()
+    assert BatchStore.open(directory, readonly=True).snapshot().name == "Trips"

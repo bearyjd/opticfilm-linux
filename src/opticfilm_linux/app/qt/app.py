@@ -165,6 +165,13 @@ def configure_style() -> None:
         QQuickStyle.setStyle(STYLE)
 
 
+def start_bridge(bridge: Any, args: argparse.Namespace) -> None:
+    """Start polling; outside demo mode, also reopen the batch last opened for writing."""
+    bridge.start()
+    if args.fake is None:
+        bridge.reopenLast()
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog=APP_NAME, description="Scan and review film slides.")
     parser.add_argument("--fake", type=Path, metavar="SWEEP_DIR", help="demo mode: replay a sweep")
@@ -218,5 +225,5 @@ def main(argv: list[str] | None = None) -> int:
         print("opticfilm: could not load the window:\n" + "\n".join(warnings), file=sys.stderr)  # noqa: T201
         return 1
     app.aboutToQuit.connect(bridge.shutdown)
-    bridge.start()
+    start_bridge(bridge, args)
     return app.exec()

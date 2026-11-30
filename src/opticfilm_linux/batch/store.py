@@ -9,6 +9,7 @@ import dataclasses
 import fcntl
 import os
 import shutil
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -62,8 +63,7 @@ class BatchStore:
         section_size: int = 140,
         description: str = "",
     ) -> "BatchStore":
-        if (directory / MANIFEST_FILE).exists():
-            raise BatchError(f"a batch already exists in {directory}")
+        _refuse_existing(directory)
         manifest = BatchManifest(
             name=name,
             album=album,
@@ -79,6 +79,7 @@ class BatchStore:
         lock_file = _acquire_lock(directory)
         store = cls(directory, manifest, lock_file)
         try:
+            _refuse_existing(directory)  # another creator may have finished before the lock
             store._write(manifest)
         except BaseException:
             store.close()
@@ -91,6 +92,8 @@ class BatchStore:
             raise BatchError(f"batch not found in {directory}")
         lock_file = None if readonly else _acquire_lock(directory)
         try:
+            if not readonly:
+                _check_writable(directory)
             return cls(directory, _read_manifest(directory), lock_file)
         except BaseException:
             _release_lock(lock_file)
@@ -230,6 +233,23 @@ def _read_manifest(directory: Path) -> BatchManifest:
         return from_json((directory / MANIFEST_FILE).read_text())
     except FileNotFoundError as exc:
         raise BatchError(f"batch not found in {directory}") from exc
+
+
+def _refuse_existing(directory: Path) -> None:
+    if (directory / MANIFEST_FILE).exists():
+        raise BatchError(f"a batch already exists in {directory}")
+
+
+def _check_writable(directory: Path) -> None:
+    """A folder that refuses new files cannot take a manifest change or a scan."""
+    try:
+        handle, name = tempfile.mkstemp(dir=directory, prefix=".write-check-")
+        try:
+            os.close(handle)
+        finally:
+            os.unlink(name)
+    except OSError as exc:
+        raise BatchError(f"cannot write in the batch folder {directory}") from exc
 
 
 def _acquire_lock(directory: Path):
