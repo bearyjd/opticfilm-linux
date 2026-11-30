@@ -106,8 +106,8 @@ class ReviewCommands:
                 if session is None:
                     raise BatchError("no batch is open")
                 advance_section(session.store, next_box=next_box)
+                self._set(_selected=None)  # first: the new section shows no old tray
                 self._commit_layout(session.store)
-                self._set(_selected=None)
             finally:
                 release()
 
