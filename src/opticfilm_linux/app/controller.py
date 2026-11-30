@@ -604,10 +604,12 @@ class Controller(
         )
         with self._lock:
             changed = session is not self._session or selected != self._selected
-            if changed or self._section_closing:
-                return  # batch, tray or section changed while we polled; the next refresh will do
+            if changed:
+                return  # batch or tray changed while we polled; the next refresh will do
+            self._update_holder_status(session, status, sequence)  # the poller keeps no history
+            if self._section_closing:
+                return  # publish nothing until the section is closed
             self._prune_selection(manifest)
-            self._update_holder_status(session, status, sequence)
             self._publish_state(
                 session=session,
                 manifest=manifest,

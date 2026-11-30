@@ -435,3 +435,17 @@ def test_a_refused_advance_leaves_the_view_as_it_was(selected_tray, monkeypatch)
     c.select_tray(None)
     c._rebuild()
     assert c.state().selected is None
+
+
+def test_a_tray_clicked_while_the_new_layout_is_committed_is_dropped(selected_tray, monkeypatch):
+    c = selected_tray
+    commit = c._commit_layout
+
+    def clicked(store):
+        c.select_tray(1)
+        commit(store)
+
+    monkeypatch.setattr(c, "_commit_layout", clicked)
+    published = _finish_with_refresh(c, monkeypatch, False)
+    assert ("b", 1) not in published
+    assert published[-1] == ("b", None)

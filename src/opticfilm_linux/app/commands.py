@@ -87,17 +87,20 @@ class ReviewCommands:
         if refusal is not None:
             self._set(_banner=Banner(refusal))
             return
-        reserved = True
+        reserved, advanced = True, False
 
         def release() -> None:
             nonlocal reserved
             with self._lock:
                 if reserved:
                     self._scans_queued -= 1
+                    if advanced:
+                        self._selected = None  # also drops a tray clicked while closing
                     self._section_closing = False  # one lock: shown only once it is all done
                     reserved = False
 
         def job(_runner: BatchRunner) -> None:
+            nonlocal advanced
             try:
                 with self._lock:
                     refusal = self._section_refusal(reserved=True)
@@ -110,7 +113,7 @@ class ReviewCommands:
                 # still-disabled buttons. A refused advance leaves the selection alone.
                 self._set(_section_closing=True)
                 advance_section(session.store, next_box=next_box)
-                self._set(_selected=None)
+                advanced = True
                 self._commit_layout(session.store)
             finally:
                 release()

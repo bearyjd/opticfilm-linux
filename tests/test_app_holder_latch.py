@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from controller_helpers import open_new, wait_until
+from opticfilm_linux.app import commands
 from opticfilm_linux.app.controller import Controller
 from opticfilm_linux.batch.model import BatchDefaults, TrayRecord, TrayStage
 from opticfilm_linux.batch.store import BatchStore
@@ -704,3 +705,46 @@ def test_identity_loss_cannot_let_old_eject_override_new_failure(build, tmp_path
     controller._remember_holder_latch(HolderLatch.UNKNOWN)
     controller._remember_holder_latch(HolderLatch.RELEASED, sequence=sequence)
     assert controller._holder_latch is HolderLatch.UNKNOWN
+
+
+def test_a_fault_that_recovers_while_a_section_closes_invalidates_the_latch(
+    build, tmp_path, monkeypatch
+):
+    controller, scanner = build()
+    controller.new_batch(tmp_path / "batch", "Test", "", None, 600, collection="family")
+    wait_until(controller, lambda: controller.state().batch_name == "Test")
+    load(controller)
+    entered, release = threading.Event(), threading.Event()
+    advance = commands.advance_section
+
+    def gated(store, *, next_box):
+        entered.set()
+        assert release.wait(20)
+        advance(store, next_box=next_box)
+
+    def poll_and_refresh(status):
+        scanner.current_status = status
+        poller = controller._session.poller
+
+        def answered():
+            poller.poll()
+            return poller.current() is status
+
+        deadline = time.monotonic() + 5
+        while not answered():  # no tick: the only refresh here is the one below
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        controller._rebuild()
+
+    monkeypatch.setattr(commands, "advance_section", gated)
+    try:
+        controller.finish_box(False)
+        assert entered.wait(10)
+        controller._refresher.submit(lambda: None).result(10)  # earlier refreshes have ended
+        poll_and_refresh(ScannerStatus.ERROR)
+        poll_and_refresh(ScannerStatus.READY)
+    finally:
+        release.set()
+    controller._command.submit(lambda: None).result(10)
+    label(controller, UNKNOWN)
+    assert controller.state().section == "b"
