@@ -174,6 +174,26 @@ Kirigami.Page {
         return !!active && (typeof active.cursorPosition === "number" || holdsFocus(metaStrip, active));
     }
 
+    function overflowMenuOpen() {
+        // Kirigami keeps the menu on its overflow button, a child of the toolbar's layout
+        const items = overflowBar.contentItem.children;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].menu && items[i].menu.opened)
+                return true;
+        }
+        return false;
+    }
+
+    // The view does not move by itself while the owner is typing or has an editor open.
+    readonly property bool ownerEditing: textHasFocus() || metaStrip.descriptionDirty || metaStrip.dateDirty
+        || reexportDialog.opened || recoverDialog.opened || rescanDialog.opened || heldReleaseDialog.opened
+        || confirmScannerDialog.opened || finishBoxDialog.opened || exportDialog.opened || emptyFramesDialog.opened
+        || freeSpaceDialog.opened || orientationDialog.opened || loadHelpDialog.opened
+        || workflowSettingsDialog.opened || trayMetaDialog.opened || sheet.menuOpen || overflowMenuOpen()
+        || (!!page.Window.window && page.Window.window.windowDialogOpen === true)
+    onOwnerEditingChanged: bridge.setEditing(ownerEditing)
+    Component.onCompleted: bridge.setEditing(ownerEditing)
+
     function handleKey(event) {
         if (page.textHasFocus()) return;  // keys typed into a text field or the strip
         const ctrl = (event.modifiers & Qt.ControlModifier) !== 0;
@@ -250,6 +270,7 @@ Kirigami.Page {
             heldReleaseDialog.close();
             reexportDialog.close();
             recoverDialog.close();
+            bridge.setEditing(page.ownerEditing);  // an attach forgets what the window said
         }
         function onChanged() {
             if (heldReleaseDialog.tray !== bridge.heldTray)
@@ -483,6 +504,7 @@ Kirigami.Page {
                     onClicked: inspectorDrawer.open()
                 }
                 Kirigami.ActionToolBar {
+                    id: overflowBar
                     objectName: "secondaryActionToolBar"
                     Layout.fillWidth: true
                     // Leftover space only; never less than the overflow button, so "..." stays reachable.

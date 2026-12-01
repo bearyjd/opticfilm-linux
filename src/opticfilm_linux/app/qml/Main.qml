@@ -40,6 +40,7 @@ Kirigami.ApplicationWindow {
     property bool closeWhenIdle: false
     property bool forceClose: false
     property bool firstLoadQuitConfirmed: false
+    readonly property bool windowDialogOpen: firstLoadQuitDialog.opened || waitDialog.opened
 
     title: bridge.hasBatch ? bridge.batchName + " — OpticFilm Linux" : "OpticFilm Linux"
     width: 68 * gridUnit

@@ -310,6 +310,7 @@ class Bridge(WorkflowBridge):
     scannerStatus = _p(str, changed, lambda s, _: s.scanner.value)  # noqa: N815
     scanPending = _p(bool, changed, lambda s, _: s.scan_pending)  # noqa: N815
     selectedTray = _p(int, changed, lambda s, _: -1 if s.selected is None else s.selected)  # noqa: N815
+    followRevision = _p(int, changed, lambda s, _: s.follow_revision)  # noqa: N815
     hasBanner = _p(bool, changed, lambda s, _: s.banner is not None)  # noqa: N815
     bannerMessage = _p(str, changed, lambda s, _: s.banner.message if s.banner else "")  # noqa: N815
     bannerDetail = _p(str, changed, lambda s, _: s.banner.detail if s.banner else "")  # noqa: N815

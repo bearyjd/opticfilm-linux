@@ -16,6 +16,10 @@ from opticfilm_linux.batch.model import SlideSettings, SlideStatus, TrayStage
 class SelectionCommands:
     """Mixin for Controller: relies on its _lock, _state, _selected, _manifest and writers."""
 
+    def set_editing(self, busy: bool) -> None:
+        """The window says whether the owner is typing or has an editor open."""
+        self._set(_editing=busy)
+
     def select_slide(self, number: int, position: int, control=False, shift=False) -> None:
         key = (number, position)
         with self._lock:

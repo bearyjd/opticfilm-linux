@@ -157,6 +157,8 @@ class Controller(
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
+        self._editing = False  # the window: the owner is typing or has an editor open
+        self._follow_revision = 0  # moves of the view to a ready tray, this batch
         self._section_pending = False  # Finish box is reserved: tray rows select nothing
         self._section_closing = False  # a section is being closed: publish no refresh
         self._section_revision = 0  # grows with each closed section; older layouts are dropped
@@ -459,6 +461,8 @@ class Controller(
             self._latch_invalidated = True
             self._sync_holder_latch(session.scanner)
             self._selected = trays[0].number if trays else None
+            self._editing = False  # the new page says again what it is doing
+            self._follow_revision = 0  # an earlier batch's moves are not this one's
             self._selection = Selection()
             self._selection_order = order
             self._manifest = manifest
@@ -584,10 +588,9 @@ class Controller(
     def _on_stage(self, number: int, stage: TrayStage) -> None:
         if stage is TrayStage.REVIEW:
             self._auto_due.add(number)
+            self._follow_ready_tray(number)
         if stage is TrayStage.SCANNING:
             self._scan_started = {**self._scan_started, number: self._clock()}
-            if self._selected is None:
-                self._selected = number  # show the first tray without making the owner click
         else:
             self._scan_started = {k: v for k, v in self._scan_started.items() if k != number}
         if stage is TrayStage.ENHANCING:
@@ -595,6 +598,16 @@ class Controller(
         else:
             self._enhancing = self._enhancing - {number}
             self._progress = {k: v for k, v in self._progress.items() if k != number}
+
+    def _follow_ready_tray(self, number: int) -> None:
+        """Show the latest tray that is ready to label; called with the lock held.
+
+        Forward only, and never while the owner has something selected or is editing. A move
+        that was blocked is not replayed."""
+        busy = self._editing or self._selection.keys or self._selection.trays
+        if not busy and (self._selected is None or number > self._selected):
+            self._selected = number
+            self._follow_revision += 1
 
     def _refresh(self) -> None:
         try:
@@ -680,6 +693,7 @@ class Controller(
         self._state = dataclasses.replace(
             self._state,
             undo_label=self._selection_undo_label(),
+            follow_revision=self._follow_revision,
             scan_openings=self._scan_openings,
             **self._history_fields(session),
         )

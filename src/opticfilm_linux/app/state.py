@@ -285,6 +285,7 @@ class AppState:
     attached: tuple[Attach, ...] = ()  # the latest attaches, oldest first; kept after a close
     locked_dir: Path | None = None  # an open or create was refused: this folder is held elsewhere
     layout_commit: LayoutCommit | None = None  # kept after a close
+    follow_revision: int = 0  # grows when the view moves by itself to a ready tray
 
 
 EMPTY_STATE = AppState(

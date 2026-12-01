@@ -12,6 +12,8 @@ ListView {
     property string lastFocus: ""
     // the tray whose header context menu is open
     property int menuTray: 0
+    readonly property bool menuOpen: trayMenu.opened
+    property int lastFollow: 0
     readonly property real availableCellWidth: Math.max(0, width - 2 * Theme.spacing)
     readonly property int columns: availableCellWidth >= 4 * Theme.minCell + 3 * Theme.spacingSmall ? 4 : 2
     readonly property real cellWidth: Math.min(Theme.maxCell, Math.max(0, (availableCellWidth - (columns - 1) * Theme.spacingSmall) / columns))
@@ -25,6 +27,11 @@ ListView {
                 sheet.lastFocus = next;
                 sheet.scrollToFocus();
             }
+            // after the focus scroll, so a view that follows to a ready tray wins
+            const followed = bridge.followRevision > sheet.lastFollow;
+            sheet.lastFollow = bridge.followRevision;  // starts again with each batch
+            if (followed)
+                sheet.showSelectedTray();
         }
     }
     clip: true
@@ -35,6 +42,12 @@ ListView {
     reuseItems: true
     boundsBehavior: Flickable.StopAtBounds
     QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
+
+    function showSelectedTray() {
+        const row = bridge.sheet.indexOfTray(bridge.selectedTray);
+        if (row >= 0)
+            positionViewAtIndex(row, ListView.Contain);
+    }
 
     function scrollToFocus() {
         if (bridge.selectionFocus.length < 2)
