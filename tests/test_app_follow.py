@@ -11,6 +11,7 @@ from controller_helpers import (
     scan_when_ready,
     wait_until,
 )
+from opticfilm_linux.app import commands
 from opticfilm_linux.batch.events import TrayStageChanged
 from opticfilm_linux.batch.model import SlideRecord, TrayRecord, TrayStage
 from opticfilm_linux.batch.runner import BatchRunner
@@ -171,6 +172,129 @@ def test_follow_revision_increments_only_on_a_real_move(batch):
     c.clear_selection()
     state = _stage(c, 4)
     assert state.selected == 4 and state.follow_revision == 2
+
+
+def _ready_but_not_shown(c, number):
+    """Tray 1 is shown; tray ``number`` is ready and drained, with no refresh published since."""
+    if c.state().selected != 1:
+        assert _stage(c, 1).selected == 1
+    c._session.runner.events.put(TrayStageChanged(number, TrayStage.REVIEW))
+    c._drain_events()
+
+
+def _shown(c):
+    state = c.state()
+    return state.selected, state.follow_revision
+
+
+@pytest.mark.parametrize(
+    "occupy,release",
+    [
+        (lambda c: c.set_editing(True), lambda c: c.set_editing(False)),
+        (lambda c: c.set_editing(True), lambda c: None),
+        (lambda c: [c.set_editing(True), c.set_editing(False)], lambda c: None),
+        (_select_slides, lambda c: c.clear_selection()),
+        (_select_slides, lambda c: None),
+        (lambda c: [_select_slides(c), c.clear_selection()], lambda c: None),
+        (lambda c: c.select_tray(1), lambda c: None),
+    ],
+    ids=[
+        "typing",
+        "still typing",
+        "typed and left",
+        "slide clicked",
+        "slide still selected",
+        "slide clicked off",
+        "shown tray chosen",
+    ],
+)
+def test_a_follow_not_yet_shown_is_dropped_when_the_owner_acts(batch, occupy, release):
+    c = batch
+    _ready_but_not_shown(c, 2)
+    occupy(c)
+    _publish(c)
+    assert _shown(c) == (1, 1)
+    release(c)
+    _publish(c)
+    assert _shown(c) == (1, 1)  # not replayed
+    c.set_editing(False)
+    c.clear_selection()
+    assert _stage(c, 3).follow_revision == 2  # the next ready tray follows a free owner
+
+
+def test_the_owners_tray_choice_wins_over_a_follow_not_yet_shown(batch):
+    c = batch
+    _ready_but_not_shown(c, 3)
+    c.select_tray(2)  # behind the ready tray: forward-only alone would still move on to it
+    _publish(c)
+    assert _shown(c) == (2, 1)
+
+
+def test_an_older_tray_never_overtakes_a_follow_not_yet_shown(batch):
+    c = batch
+    _ready_but_not_shown(c, 3)
+    _ready_but_not_shown(c, 2)
+    _publish(c)
+    assert _shown(c) == (3, 2)
+
+
+def test_a_follow_is_published_whole_or_not_at_all(batch):
+    """A gesture that patches the state before the refresh must not show half of the move."""
+    c = batch
+    _ready_but_not_shown(c, 2)
+    assert _shown(c) == (1, 1)
+    c.clear_selection()
+    assert _shown(c) == (1, 1)
+
+
+def test_a_tray_ready_during_a_refresh_waits_for_the_next_one(batch, monkeypatch):
+    """The manifest that refresh read may be older than the event."""
+    c = batch
+    assert _stage(c, 1).selected == 1
+    store = c._session.store
+    read = store.snapshot
+
+    def ready_while_reading():
+        manifest = read()
+        monkeypatch.setattr(store, "snapshot", read)
+        c._session.runner.events.put(TrayStageChanged(2, TrayStage.REVIEW))
+        c._drain_events()
+        return manifest
+
+    c._refresher.submit(lambda: None).result(30)
+    monkeypatch.setattr(store, "snapshot", ready_while_reading)
+    c._rebuild()
+    assert _shown(c) == (1, 1)
+    c._rebuild()
+    assert _shown(c) == (2, 2)
+
+
+def test_closing_the_batch_drops_a_follow_not_yet_shown(batch):
+    c = batch
+    _ready_but_not_shown(c, 2)
+    c._detach()  # on this thread, so no refresh can publish the move before the batch is gone
+    c._rebuild()
+    assert _shown(c) == (None, 1)
+
+
+def test_finishing_the_box_drops_a_follow_not_yet_shown(controller, tmp_path, monkeypatch):
+    c = controller
+    c.new_batch(tmp_path / "b", "Family", "", None, 600, collection="family")
+    wait_until(c, lambda: c.state().batch_name == "Family" and c.state().can_scan)
+    scan_when_ready(c)
+    wait_until(c, lambda: c.state().selected == 1 and c.state().can_finish_box)
+    advance = commands.advance_section
+
+    def ready_while_closing(store, **kwargs):
+        c._session.runner.events.put(TrayStageChanged(2, TrayStage.REVIEW))
+        c._drain_events()
+        return advance(store, **kwargs)
+
+    monkeypatch.setattr(commands, "advance_section", ready_while_closing)
+    c.finish_box(False)
+    wait_until(c, lambda: c.state().section == "b" and c.state().can_scan)
+    state = _publish(c)
+    assert (state.selected, state.follow_revision) == (None, 1)
 
 
 def test_editing_flag_resets_with_the_batch(batch, tmp_path):

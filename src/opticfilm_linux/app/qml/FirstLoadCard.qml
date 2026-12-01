@@ -10,6 +10,7 @@ QQC2.Frame {
     signal terminalHelp()
     readonly property bool active: ["jogging", "await_reinsert", "loading"].indexOf(bridge.loadPhase) >= 0
     readonly property bool available: bridge.canFirstLoad || active || bridge.loadPhase === "failed" || bridge.loadPhase === "done"
+    readonly property bool cancelOpen: cancelDialog.visible
     visible: available
     Layout.fillWidth: true
     Layout.margins: Kirigami.Units.smallSpacing

@@ -3,6 +3,7 @@
 
 import dataclasses
 import os
+import threading
 
 import pytest
 
@@ -18,6 +19,7 @@ from test_contact_sheet_ui import _tap, _visual, sheet_window  # noqa: F401
 from test_qt_smoke import _wait, loaded, qapp  # noqa: F401
 
 from controller_helpers import gate_enhancement
+from opticfilm_linux.batch.events import TrayStageChanged
 from opticfilm_linux.batch.model import SlideRecord, TrayRecord, TrayStage
 
 PAGE_DIALOGS = (
@@ -39,6 +41,7 @@ WINDOW_DIALOGS = ("firstLoadQuitDialog", "waitDialog")
 NEW_TRAY = 5
 # An object declared in each QML file: the file's ids are visible from its context.
 IN_PAGE, IN_SHEET, IN_STRIP, IN_WINDOW = "reviewArea", "trayMenu", "metaDescription", "themeToggle"
+IN_FIRST_LOAD = "firstLoadText"
 
 
 def _run(root, object_name, script):
@@ -144,6 +147,7 @@ CASES = {
     "typed description without focus": _dirty("descriptionDirty"),
     "typed date without focus": _dirty("dateDirty"),
     "tray menu": (_tray_menu_open, _tray_menu_close),
+    "first load cancel question": _dialog(IN_FIRST_LOAD, "cancelDialog"),
     "overflow menu": (_overflow_open, _escape),
     **{name: _dialog(IN_PAGE, name) for name in PAGE_DIALOGS},
     "heldReleaseDialog": (_held_open, _dialog(IN_PAGE, "heldReleaseDialog")[1]),
@@ -162,6 +166,21 @@ def test_typing_marks_editing(sheet_window, name):
     _wait_editing(bridge, root, False)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [name for name in CASES if name.endswith(("Dialog", "menu", "question"))],
+)
+def test_editing_is_marked_as_soon_as_an_editor_starts_to_open(sheet_window, name):
+    """Not only once the enter transition has ended."""
+    bridge, root, _store, _warnings = sheet_window
+    opened, closed = CASES[name]
+    _wait_editing(bridge, root, False)
+    opened(bridge, root)
+    assert _editing(bridge, root) is True
+    closed(bridge, root)
+    _wait_editing(bridge, root, False)
+
+
 def test_a_new_page_reports_its_state_to_the_controller(sheet_window):
     bridge, root, _store, _warnings = sheet_window
     assert _editing(bridge, root) is False
@@ -170,6 +189,44 @@ def test_a_new_page_reports_its_state_to_the_controller(sheet_window):
     bridge._controller.set_editing(False)  # as an attach does while the page stays
     bridge.batchReplaced.emit()
     assert _editing(bridge, root) is True
+
+
+def _click_old_slide(bridge, root):
+    _tap(root, "slideThumb_1_1")
+    _wait(bridge, lambda: bridge.selection == [[1, 1]])
+
+
+@pytest.mark.parametrize(
+    "occupy",
+    [_strip_focus, _click_old_slide],
+    ids=["typing", "slide clicked"],
+)
+def test_owner_busy_before_the_follow_is_shown_keeps_the_view(sheet_window, occupy):
+    """The tray is ready and drained, but the refresh that would show it has not run yet."""
+    bridge, root, _store, _warnings = sheet_window
+    controller = bridge._controller
+
+    def settle():
+        controller._refresher.submit(lambda: None).result(30)
+        bridge.poll()
+
+    controller.select_tray(1)
+    controller._refresher.submit(controller._rebuild).result(30)
+    settle()
+    assert (bridge.selectedTray, bridge.followRevision) == (1, 0)
+    gate = threading.Event()
+    controller._refresher.submit(gate.wait, 30)
+    try:
+        controller._session.runner.events.put(TrayStageChanged(2, TrayStage.REVIEW))
+        bridge.poll()
+        occupy(bridge, root)
+    finally:
+        gate.set()
+    for _ in range(2):  # the held refresh, then one more
+        settle()
+        controller._refresher.submit(controller._rebuild).result(30)
+    bridge.poll()
+    assert (bridge.selectedTray, bridge.followRevision) == (1, 0)
 
 
 def _add_trays(bridge, store, numbers):

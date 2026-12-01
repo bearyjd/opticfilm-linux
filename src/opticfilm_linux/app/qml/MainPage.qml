@@ -178,7 +178,7 @@ Kirigami.Page {
         // Kirigami keeps the menu on its overflow button, a child of the toolbar's layout
         const items = overflowBar.contentItem.children;
         for (let i = 0; i < items.length; i++) {
-            if (items[i].menu && items[i].menu.opened)
+            if (items[i].menu && items[i].menu.visible)
                 return true;
         }
         return false;
@@ -186,10 +186,11 @@ Kirigami.Page {
 
     // The view does not move by itself while the owner is typing or has an editor open.
     readonly property bool ownerEditing: textHasFocus() || metaStrip.descriptionDirty || metaStrip.dateDirty
-        || reexportDialog.opened || recoverDialog.opened || rescanDialog.opened || heldReleaseDialog.opened
-        || confirmScannerDialog.opened || finishBoxDialog.opened || exportDialog.opened || emptyFramesDialog.opened
-        || freeSpaceDialog.opened || orientationDialog.opened || loadHelpDialog.opened
-        || workflowSettingsDialog.opened || trayMetaDialog.opened || sheet.menuOpen || overflowMenuOpen()
+        || reexportDialog.visible || recoverDialog.visible || rescanDialog.visible || heldReleaseDialog.visible
+        || confirmScannerDialog.visible || finishBoxDialog.visible || exportDialog.visible || emptyFramesDialog.visible
+        || freeSpaceDialog.visible || orientationDialog.visible || loadHelpDialog.visible
+        || workflowSettingsDialog.visible || trayMetaDialog.visible || sheet.menuOpen || overflowMenuOpen()
+        || statusArea.firstLoadCancelOpen
         || (!!page.Window.window && page.Window.window.windowDialogOpen === true)
     onOwnerEditingChanged: bridge.setEditing(ownerEditing)
     Component.onCompleted: bridge.setEditing(ownerEditing)

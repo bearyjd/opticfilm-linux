@@ -12,7 +12,7 @@ ListView {
     property string lastFocus: ""
     // the tray whose header context menu is open
     property int menuTray: 0
-    readonly property bool menuOpen: trayMenu.opened
+    readonly property bool menuOpen: trayMenu.visible
     property int lastFollow: 0
     readonly property real availableCellWidth: Math.max(0, width - 2 * Theme.spacing)
     readonly property int columns: availableCellWidth >= 4 * Theme.minCell + 3 * Theme.spacingSmall ? 4 : 2

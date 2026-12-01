@@ -12,6 +12,7 @@ QQC2.ScrollView {
     readonly property int entryLimit: shortWindow ? 1 : 3
     readonly property bool firstLoadActive: firstLoadCard.active
     readonly property bool firstLoadAvailable: firstLoadCard.available
+    readonly property bool firstLoadCancelOpen: firstLoadCard.cancelOpen
     readonly property var entryKeys: [
         {key: "activeFirstLoad", present: firstLoadAvailable && firstLoadActive},
         {key: "error", present: bridge.hasBanner},

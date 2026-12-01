@@ -157,6 +157,7 @@ class Controller(
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
+        self._follow_pending: int | None = None  # a ready tray no refresh has shown yet
         self._editing = False  # the window: the owner is typing or has an editor open
         self._follow_revision = 0  # moves of the view to a ready tray, this batch
         self._section_pending = False  # Finish box is reserved: tray rows select nothing
@@ -461,6 +462,7 @@ class Controller(
             self._latch_invalidated = True
             self._sync_holder_latch(session.scanner)
             self._selected = trays[0].number if trays else None
+            self._follow_pending = None
             self._editing = False  # the new page says again what it is doing
             self._follow_revision = 0  # an earlier batch's moves are not this one's
             self._selection = Selection()
@@ -599,16 +601,6 @@ class Controller(
             self._enhancing = self._enhancing - {number}
             self._progress = {k: v for k, v in self._progress.items() if k != number}
 
-    def _follow_ready_tray(self, number: int) -> None:
-        """Show the latest tray that is ready to label; called with the lock held.
-
-        Forward only, and never while the owner has something selected or is editing. A move
-        that was blocked is not replayed."""
-        busy = self._editing or self._selection.keys or self._selection.trays
-        if not busy and (self._selected is None or number > self._selected):
-            self._selected = number
-            self._follow_revision += 1
-
     def _refresh(self) -> None:
         try:
             self._rebuild()
@@ -622,7 +614,7 @@ class Controller(
         session = self._session
         status, sequence = self._poll_status(session)
         with self._lock:
-            selected, revision = self._selected, self._section_revision  # before the manifest
+            chosen = self._view_choice()  # before the manifest, which then holds a pending tray
         manifest = session.store.snapshot() if session is not None else None
         tokens = self._preview_tokens(session, manifest)
         marker = self._load_scan_marker()  # storage: read outside the lock
@@ -634,14 +626,14 @@ class Controller(
             if session is not self._session:
                 return  # the batch changed while we polled; the next refresh will do
             self._update_holder_status(session, status, sequence)  # the poller keeps no history
-            stale = selected != self._selected or revision != self._section_revision
-            if stale or self._section_closing:
+            if chosen != self._view_choice() or self._section_closing:
                 return  # an old tray or section, or one half closed: publish no layout
             self._prune_selection(manifest)
+            self._show_pending_follow()  # the view moves only as it is published
             self._publish_state(
                 session=session,
                 manifest=manifest,
-                selected=selected,
+                selected=self._selected,
                 status=status,
                 tokens=tokens,
                 raw_pending=raw_pending,

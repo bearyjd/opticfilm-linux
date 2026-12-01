@@ -190,6 +190,7 @@ class LifecycleCommands:
             self._restore_eject_watch()
         with self._lock:
             self._selected = None
+            self._follow_pending = None
             self._selection = Selection()
             self._selection_order = ()
             self._manifest = None

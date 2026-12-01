@@ -18,7 +18,32 @@ class SelectionCommands:
 
     def set_editing(self, busy: bool) -> None:
         """The window says whether the owner is typing or has an editor open."""
-        self._set(_editing=busy)
+        with self._lock:
+            self._editing = busy
+            if busy:
+                self._follow_pending = None
+
+    def _follow_ready_tray(self, number: int) -> None:
+        """Note the latest tray that is ready to label; called with the lock held.
+
+        Forward only, and never while the owner has something selected or is editing. The next
+        published refresh moves the view. A move that is blocked, or that the owner overtakes
+        with a gesture before it is shown, is not replayed."""
+        busy = self._editing or self._selection.keys or self._selection.trays
+        latest = max(self._selected or 0, self._follow_pending or 0)
+        if not busy and number > latest:
+            self._follow_pending = number
+
+    def _view_choice(self) -> tuple[int | None, int | None, int]:
+        """What a refresh must still agree with to publish its layout; lock held."""
+        return self._selected, self._follow_pending, self._section_revision
+
+    def _show_pending_follow(self) -> None:
+        """Called with the lock held, just before the state that shows the move is built."""
+        if self._follow_pending is None:
+            return
+        self._selected, self._follow_pending = self._follow_pending, None
+        self._follow_revision += 1
 
     def select_slide(self, number: int, position: int, control=False, shift=False) -> None:
         key = (number, position)
@@ -118,6 +143,7 @@ class SelectionCommands:
         Called with the lock held: in-memory work only, no store or disk access.
         """
         self._selection = new
+        self._follow_pending = None  # the owner's gesture overtakes a move not yet shown
         if tray is not None:
             self._selected = tray
         self._state = dataclasses.replace(
