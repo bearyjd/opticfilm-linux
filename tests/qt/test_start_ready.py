@@ -3,6 +3,7 @@
 import dataclasses
 import fcntl
 import os
+import threading
 
 import pytest
 
@@ -10,9 +11,10 @@ pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
 import test_qt_smoke as smoke
-from PySide6.QtCore import QObject, QSettings, QUrl
+from PySide6.QtCore import QObject, QSettings, Qt, QUrl
 from PySide6.QtWidgets import QApplication
 
+from opticfilm_linux.app import commands
 from opticfilm_linux.app.controller import Controller
 from opticfilm_linux.app.prefs import (
     MemoryPrefs,
@@ -210,6 +212,52 @@ def test_finish_box_then_close_updates_next_box(window, tmp_path):
     smoke._wait(bridge, lambda: not bridge.hasBatch and bridge.nextBox == 5)
     assert layout_defaults(prefs).next_box == 5
     assert layout_defaults(prefs).collection == "Fam"
+
+
+@pytest.mark.parametrize(
+    "modifiers",
+    [0, Qt.KeyboardModifier.ControlModifier.value, Qt.KeyboardModifier.ShiftModifier.value],
+    ids=["click", "control", "shift"],
+)
+@pytest.mark.parametrize("moment", ["queued", "closing"])
+def test_a_late_tray_row_gesture_during_finish_box_selects_nothing(
+    window, tmp_path, monkeypatch, moment, modifiers
+):
+    bridge, _ = window
+    controller = bridge._controller
+    parent = QUrl.fromLocalFile(str(tmp_path)).toString()
+    bridge.newBatch(parent, "Late", "", "", 600, collection="Fam")
+    smoke._wait(bridge, lambda: bridge.canScan)
+    bridge.scan()
+    smoke._wait(bridge, lambda: len(controller._selection_order) == 4 and bridge.canFinishBox)
+    bridge.selectSlide(1, 2, 0)  # chosen before the gesture: it stays
+    before = controller._selection
+    assert before.keys == {(1, 2)}
+    entered, release = threading.Event(), threading.Event()
+    advance = commands.advance_section
+
+    def gated(store, *, next_box):
+        entered.set()
+        assert release.wait(20)
+        advance(store, next_box=next_box)
+
+    monkeypatch.setattr(commands, "advance_section", gated)
+    try:
+        if moment == "queued":  # clicked, but the command worker has not started it
+            controller._command.submit(release.wait, 20)
+        bridge.finishBox(False)
+        if moment == "closing":
+            assert entered.wait(10)
+        bridge.selectTray(1, modifiers)
+        during = controller._selection
+    finally:
+        release.set()
+    _drain(bridge)
+    assert during == before and controller._selection == before
+    assert controller._selected is None
+    smoke._wait(bridge, lambda: bridge._state.section == "b")
+    bridge.selectTray(1, 0)  # once Finish box has ended the row works again
+    assert controller._selection.keys == {(1, position) for position in range(1, 5)}
 
 
 def test_collectionless_batch_does_not_rewrite_layout(window, tmp_path):

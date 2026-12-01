@@ -153,6 +153,7 @@ class Controller(
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
+        self._section_pending = False  # Finish box is reserved: tray rows select nothing
         self._section_closing = False  # a section is being closed: publish no refresh
         self._section_revision = 0  # grows with each closed section; older layouts are dropped
         self._selection = Selection()

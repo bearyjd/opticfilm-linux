@@ -84,6 +84,7 @@ class ReviewCommands:
             refusal = self._section_refusal()
             if refusal is None:
                 self._scans_queued += 1  # reserve while queued, including against holder moves
+                self._section_pending = True
         if refusal is not None:
             self._set(_banner=Banner(refusal))
             return
@@ -98,6 +99,7 @@ class ReviewCommands:
                         self._selected = None  # also drops a tray clicked while closing
                         self._section_revision += 1
                     self._section_closing = False  # one lock: shown only once it is all done
+                    self._section_pending = False
                     reserved = False
 
         def job(_runner: BatchRunner) -> None:

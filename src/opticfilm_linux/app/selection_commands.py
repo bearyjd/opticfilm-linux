@@ -45,6 +45,8 @@ class SelectionCommands:
 
     def select_tray_slides(self, number: int, additive: bool = False, shift: bool = False) -> None:
         with self._lock:
+            if self._section_pending:
+                return  # its slides would stay selected in a section that does not show them
             order = self._selection_order
             if not any(key[0] == number for key in order):
                 if not self._manifest or not any(
