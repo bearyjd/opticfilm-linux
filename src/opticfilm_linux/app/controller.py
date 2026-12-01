@@ -154,6 +154,7 @@ class Controller(
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
         self._section_closing = False  # a section is being closed: publish no refresh
+        self._section_revision = 0  # grows with each closed section; older layouts are dropped
         self._selection = Selection()
         self._selection_order = ()
         self._manifest = None  # last manifest a refresh read; selection gestures patch from it
@@ -599,9 +600,9 @@ class Controller(
     def _rebuild(self) -> None:
         session = self._session
         status, sequence = self._poll_status(session)
-        manifest = session.store.snapshot() if session is not None else None
         with self._lock:
-            selected = self._selected
+            selected, revision = self._selected, self._section_revision  # before the manifest
+        manifest = session.store.snapshot() if session is not None else None
         tokens = self._preview_tokens(session, manifest)
         marker = self._load_scan_marker()  # storage: read outside the lock
         raw_pending = self._raw_pending(session, manifest)
@@ -609,12 +610,12 @@ class Controller(
             session, manifest, raw_pending, self._raw_recoverable
         )
         with self._lock:
-            changed = session is not self._session or selected != self._selected
-            if changed:
-                return  # batch or tray changed while we polled; the next refresh will do
+            if session is not self._session:
+                return  # the batch changed while we polled; the next refresh will do
             self._update_holder_status(session, status, sequence)  # the poller keeps no history
-            if self._section_closing:
-                return  # publish nothing until the section is closed
+            stale = selected != self._selected or revision != self._section_revision
+            if stale or self._section_closing:
+                return  # an old tray or section, or one half closed: publish no layout
             self._prune_selection(manifest)
             self._publish_state(
                 session=session,

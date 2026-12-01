@@ -96,6 +96,7 @@ class ReviewCommands:
                     self._scans_queued -= 1
                     if advanced:
                         self._selected = None  # also drops a tray clicked while closing
+                        self._section_revision += 1
                     self._section_closing = False  # one lock: shown only once it is all done
                     reserved = False
 
