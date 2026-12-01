@@ -32,6 +32,10 @@ if TYPE_CHECKING:
     from opticfilm_linux.app.controller import _Session
 
 
+# The window's actions that would reach the next section before the owner has seen it.
+OFF_WHILE_CLOSING = {"can_finish_box": False, "can_scan": False, "can_load_and_scan": False}
+
+
 class ReviewCommands:
     def scan(self) -> None:
         with self._lock:
@@ -84,19 +88,28 @@ class ReviewCommands:
             refusal = self._section_refusal()
             if refusal is None:
                 self._scans_queued += 1  # reserve while queued, including against holder moves
+                self._section_pending = True
+                # Shown off at once: no refresh publishes while the section is written.
+                self._state = dataclasses.replace(self._state, **OFF_WHILE_CLOSING)
         if refusal is not None:
             self._set(_banner=Banner(refusal))
             return
-        reserved = True
+        reserved, advanced = True, False
 
         def release() -> None:
             nonlocal reserved
             with self._lock:
                 if reserved:
                     self._scans_queued -= 1
+                    if advanced:
+                        self._selected = None  # also drops a tray clicked while closing
+                        self._section_revision += 1
+                    self._section_closing = False  # one lock: shown only once it is all done
+                    self._section_pending = False
                     reserved = False
 
         def job(_runner: BatchRunner) -> None:
+            nonlocal advanced
             try:
                 with self._lock:
                     refusal = self._section_refusal(reserved=True)
@@ -105,8 +118,12 @@ class ReviewCommands:
                     raise BatchError(refusal)
                 if session is None:
                     raise BatchError("no batch is open")
+                # No refresh until the job ends: the new section never shows the old tray or
+                # still-disabled buttons. A refused advance leaves the selection alone.
+                self._set(_section_closing=True)
                 advance_section(session.store, next_box=next_box)
-                self._set(_selected=None)
+                advanced = True
+                self._commit_layout(session.store)
             finally:
                 release()
 

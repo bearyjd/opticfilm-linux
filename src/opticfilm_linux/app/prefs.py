@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
+from opticfilm_linux.batch.store import BatchIdentity
 from opticfilm_linux.output import Format, JpegSize
 
 DPI_CHOICES = (600, 1200, 2400, 3600, 7200)
@@ -17,6 +18,7 @@ DEFAULT_DPI = 3600  # owner decision 2026-11-07: never below 3600; 7200 is too s
 DEFAULT_KEEP_RAW = True
 MAX_RECENT = 10
 RECENT_KEY = "recent_batches"
+LAST_WRITABLE_KEY = "last_writable_batch"
 FALLBACK_NAME = "batch"
 THEME_KEY = "theme"
 DEFAULT_THEME = "dark"
@@ -188,6 +190,38 @@ def remember_batch(prefs: Prefs, path: Path) -> None:
 
 def forget_batch(prefs: Prefs, path: Path) -> None:
     prefs.set(RECENT_KEY, json.dumps([p for p in _stored(prefs) if p != str(path)]))
+    if last_writable(prefs) == path:
+        prefs.set(LAST_WRITABLE_KEY, "")
+
+
+def remember_writable(prefs: Prefs, path: Path, identity: BatchIdentity | None = None) -> None:
+    dev, ino = identity if identity is not None else (None, None)
+    prefs.set(LAST_WRITABLE_KEY, json.dumps({"path": str(path), "dev": dev, "ino": ino}))
+
+
+def last_writable(prefs: Prefs) -> Path | None:
+    """The saved absolute folder, including legacy settings without an identity."""
+    record = last_writable_record(prefs)
+    return record[0] if record is not None else None
+
+
+def last_writable_record(prefs: Prefs) -> tuple[Path, BatchIdentity | None] | None:
+    """Read the saved path and identity together, without accessing the batch folder."""
+    saved = prefs.get(LAST_WRITABLE_KEY) or ""
+    identity = None
+    try:
+        record = json.loads(saved)
+    except ValueError:
+        path_text = saved  # legacy preference
+    else:
+        if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+            return None
+        path_text = record["path"]
+        dev, ino = record.get("dev"), record.get("ino")
+        if type(dev) is int and type(ino) is int and dev >= 0 and ino >= 0:
+            identity = (dev, ino)
+    path = Path(path_text)
+    return (path, identity) if path.is_absolute() else None
 
 
 def batch_subfolder(parent: Path, name: str) -> Path:

@@ -6,7 +6,7 @@ from typing import Any
 
 from PySide6.QtCore import QUrl, Slot
 
-from opticfilm_linux.app.prefs import batch_subfolder
+from opticfilm_linux.app.prefs import batch_subfolder, last_writable_record
 from opticfilm_linux.app.qt.selection import SelectionBridge
 from opticfilm_linux.batch.batch_name import guess_batch_name
 from opticfilm_linux.batch.guess import guess_batch
@@ -15,8 +15,16 @@ from opticfilm_linux.batch.slots import slot_orientations
 
 
 class StartBridge(SelectionBridge):
-    """Mixin base of Bridge: needs its _controller, _destination, _pending, _opening and
-    _last_attempt."""
+    """Mixin base of Bridge: needs its _controller, _destination, _pending and _prefs."""
+
+    @Slot()
+    def reopenLast(self) -> None:  # noqa: N802
+        """Open the batch last opened for writing again; with none remembered, do nothing."""
+        record = last_writable_record(self._prefs)
+        if record is None:
+            return
+        self._pending.clear()
+        self._controller.reopen_batch(*record)
 
     @Slot(bool, str, str, str)
     def checkAutomaticExport(
@@ -170,8 +178,6 @@ class StartBridge(SelectionBridge):
         mirrored = [i for i, m in enumerate(slot_mirrors or (), start=1) if m]
         folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), name)
         self._pending.clear()
-        self._opening = self._last_attempt = folder
-        self._pending_layout = (collection, album, section, section_size, box)
         self._controller.new_batch(
             folder,
             name.strip() or folder.name,

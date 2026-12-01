@@ -9,6 +9,7 @@ import dataclasses
 import fcntl
 import os
 import shutil
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +23,7 @@ from opticfilm_linux.scanner.interrupted import INTERRUPTED_TEXT
 MANIFEST_FILE = "batch.json"
 LOCK_FILE = "batch.lock"
 INTERRUPTED_SCAN = INTERRUPTED_TEXT  # the flag of a tray whose scan was cut off
+BatchIdentity = tuple[int, int]  # directory device and inode
 
 
 class BatchError(ValueError):
@@ -31,14 +33,25 @@ class BatchError(ValueError):
 class BatchLocked(BatchError):
     """Another program or window holds this batch open for writing."""
 
+    def __init__(self, message: str, directory: Path) -> None:
+        super().__init__(message)
+        self.directory = directory
+
 
 class BatchStore:
     """One batch folder. A writer holds an exclusive lock on the folder for as long as it is open,
     so two programs can never both change the manifest; readers open it ``readonly`` and always
     see the latest manifest on disk."""
 
-    def __init__(self, directory: Path, manifest: BatchManifest, lock_file=None) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        manifest: BatchManifest,
+        lock_file=None,
+        identity: BatchIdentity | None = None,
+    ) -> None:
         self.directory = directory
+        self.identity = identity
         self._manifest = manifest
         self._lock_file = lock_file
         self._lock = threading.Lock()
@@ -62,8 +75,8 @@ class BatchStore:
         section_size: int = 140,
         description: str = "",
     ) -> "BatchStore":
-        if (directory / MANIFEST_FILE).exists():
-            raise BatchError(f"a batch already exists in {directory}")
+        directory = directory.resolve()
+        _refuse_existing(directory)
         manifest = BatchManifest(
             name=name,
             album=album,
@@ -76,9 +89,12 @@ class BatchStore:
             description=validate_description(description),
         )
         directory.mkdir(parents=True, exist_ok=True)
+        identity = _directory_identity(directory)
         lock_file = _acquire_lock(directory)
-        store = cls(directory, manifest, lock_file)
+        store = cls(directory, manifest, lock_file, identity)
         try:
+            store.check_identity()
+            _refuse_existing(directory)  # another creator may have finished before the lock
             store._write(manifest)
         except BaseException:
             store.close()
@@ -86,15 +102,38 @@ class BatchStore:
         return store
 
     @classmethod
-    def open(cls, directory: Path, readonly: bool = False) -> "BatchStore":
+    def open(
+        cls,
+        directory: Path,
+        readonly: bool = False,
+        *,
+        expected_identity: BatchIdentity | None = None,
+    ) -> "BatchStore":
+        directory = directory.resolve()
         if not (directory / MANIFEST_FILE).is_file():
             raise BatchError(f"batch not found in {directory}")
+        identity = None
+        if not readonly:
+            # Opening the lock file can already change the directory.
+            if expected_identity is not None:
+                _check_identity(directory, expected_identity)
+                identity = expected_identity
+            else:
+                identity = _directory_identity(directory)
         lock_file = None if readonly else _acquire_lock(directory)
         try:
-            return cls(directory, _read_manifest(directory), lock_file)
+            if identity is not None:
+                _check_identity(directory, identity)
+                _check_writable(directory)
+            return cls(directory, _read_manifest(directory), lock_file, identity)
         except BaseException:
             _release_lock(lock_file)
             raise
+
+    def check_identity(self) -> None:
+        """Verify the directory used to acquire the writer lock before starting recovery."""
+        if self.identity is not None:
+            _check_identity(self.directory, self.identity)
 
     def close(self) -> None:
         """Release the writer lock (a no-op for read-only stores)."""
@@ -232,15 +271,41 @@ def _read_manifest(directory: Path) -> BatchManifest:
         raise BatchError(f"batch not found in {directory}") from exc
 
 
+def _refuse_existing(directory: Path) -> None:
+    if (directory / MANIFEST_FILE).exists():
+        raise BatchError(f"a batch already exists in {directory}")
+
+
+def _directory_identity(directory: Path) -> BatchIdentity:
+    info = directory.stat()
+    return info.st_dev, info.st_ino
+
+
+def _check_identity(directory: Path, expected: BatchIdentity) -> None:
+    if _directory_identity(directory) != expected:
+        raise BatchError(f"the batch folder has changed ({directory}). Open the batch manually.")
+
+
+def _check_writable(directory: Path) -> None:
+    """A folder that refuses new files cannot take a manifest change or a scan."""
+    try:
+        handle, name = tempfile.mkstemp(dir=directory, prefix=".write-check-")
+        try:
+            os.close(handle)
+        finally:
+            os.unlink(name)
+    except OSError as exc:
+        raise BatchError(f"cannot write in the batch folder {directory}") from exc
+
+
 def _acquire_lock(directory: Path):
     handle = open(directory / LOCK_FILE, "w")  # noqa: SIM115 - held until the store closes
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
         handle.close()
-        raise BatchLocked(
-            f"this batch is in use by another program or window; close it first ({directory})"
-        ) from exc
+        message = f"this batch is in use by another program or window; close it first ({directory})"
+        raise BatchLocked(message, directory) from exc
     return handle
 
 

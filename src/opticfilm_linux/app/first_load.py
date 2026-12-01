@@ -99,7 +99,7 @@ class FirstLoadCommands:
             self._load_events.put(LoadChanged(token, "await_reinsert"))
 
         try:
-            code = load(prompt, done, cancel)
+            code = self._run_command(load, prompt, done, cancel)
             self._remember_holder_latch(holder_latch.after_load(True), sequence=sequence)
             self._load_events.put(LoadChanged(token, "done", code))
         except (ScannerInUse, ScannerRefused) as exc:

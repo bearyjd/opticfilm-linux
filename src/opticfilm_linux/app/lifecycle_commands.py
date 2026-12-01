@@ -11,15 +11,23 @@ from pathlib import Path
 
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
+from opticfilm_linux.app.prefs import remember_writable
 from opticfilm_linux.app.selection import Selection
-from opticfilm_linux.app.state import EMPTY_STATE, Banner
+from opticfilm_linux.app.state import Banner, LayoutCommit
 from opticfilm_linux.batch.metadata import checked_meta
 from opticfilm_linux.batch.model import BatchDefaults, SlotOrientation
-from opticfilm_linux.batch.store import BatchError, BatchStore
+from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchIdentity, BatchStore
 from opticfilm_linux.output import Format, JpegSize
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 
 log = logging.getLogger(__name__)
+
+
+def _check_destination(directory: Path, export_dir: str, auto_export: bool) -> None:
+    if auto_export and not export_dir.strip():
+        raise BatchError(MISSING_DESTINATION)
+    if export_dir:
+        check_export_directory(directory, Path(export_dir))
 
 
 class LifecycleCommands:
@@ -49,10 +57,7 @@ class LifecycleCommands:
     ) -> None:
         def job() -> None:
             when, description_text = checked_meta(date, description)
-            if auto_export and not export_dir.strip():
-                raise BatchError(MISSING_DESTINATION)
-            if export_dir:
-                check_export_directory(directory, Path(export_dir))
+            _check_destination(directory, export_dir, auto_export)
             defaults = BatchDefaults(
                 dpi=dpi,
                 rotation=rotation,
@@ -67,19 +72,59 @@ class LifecycleCommands:
             layout = dict(
                 collection=collection, box=box, section=section, section_size=section_size
             )
-            self._replace_batch(
+            store = self._replace_batch(
                 lambda: BatchStore.create(
                     directory, name, album, when, defaults, description=description_text, **layout
                 )
             )
+            self._commit_layout(store)
 
         self._run_lifecycle(job, "Could not create the batch")
 
+    def _commit_layout(self, store: BatchStore) -> None:
+        """Publish the filing fields that a create or Finish box has just stored."""
+        manifest = store.snapshot()
+        with self._lock:
+            previous = self._layout_commit
+            self._layout_commit = LayoutCommit(
+                previous.revision + 1 if previous else 1,
+                manifest.collection,
+                manifest.album,
+                manifest.section,
+                manifest.section_size,
+                manifest.box,
+            )
+
     def open_batch(self, directory: Path, readonly: bool = False) -> None:
+        self._run_lifecycle(
+            lambda: self._open_directory(directory, readonly), "Could not open the batch"
+        )
+
+    def reopen_batch(self, directory: Path, identity: BatchIdentity | None = None) -> None:
+        """Open the batch last written to again: never create one, never fall back to reading."""
+        if not directory.is_absolute():
+            return
+
         def job() -> None:
-            self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
+            if not (directory / MANIFEST_FILE).is_file():
+                text = (
+                    f"The last batch, {directory.name}, could not be found. "
+                    "Open another or create one."
+                )
+                self._set(_banner=Banner(text))
+                return
+            if identity is None:
+                raise BatchError(
+                    f"the identity of the last batch, {directory.name}, could not be verified. "
+                    "Open the batch manually."
+                )
+            self._replace_batch(lambda: BatchStore.open(directory, expected_identity=identity))
 
         self._run_lifecycle(job, "Could not open the batch")
+
+    def _open_directory(self, directory: Path, readonly: bool = False) -> None:
+        """Runs on the command worker."""
+        self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
 
     def close_batch(self) -> None:
         self._run_lifecycle(self._detach, "Could not close the batch")
@@ -102,7 +147,9 @@ class LifecycleCommands:
         with self._lock:
             self._lifecycle_pending -= 1
 
-    def _replace_batch(self, make_store: Callable[[], BatchStore], readonly: bool = False) -> None:
+    def _replace_batch(
+        self, make_store: Callable[[], BatchStore], readonly: bool = False
+    ) -> BatchStore:
         """Close the open batch, open the next; the Eject-button watcher stays stopped between."""
         self._detach(restore_watch=False)  # the next open steps it aside again at once
         try:
@@ -111,6 +158,9 @@ class LifecycleCommands:
             self._restore_eject_watch()
             raise
         self._attach(store, readonly)
+        if not readonly and self._reopen_prefs is not None:
+            remember_writable(self._reopen_prefs(), store.directory, store.identity)
+        return store
 
     def _detach(self, restore_watch: bool = True) -> None:
         self._stop_jobs()  # a job writes through the store, so it must finish before it closes
@@ -143,4 +193,4 @@ class LifecycleCommands:
             self._selection = Selection()
             self._selection_order = ()
             self._manifest = None
-            self._state = EMPTY_STATE if self._banner is None else self._banner_only()
+            self._state = self._banner_only()

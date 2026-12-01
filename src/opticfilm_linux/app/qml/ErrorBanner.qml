@@ -68,7 +68,7 @@ Card {
             }
             PillButton {
                 objectName: "bannerReadonly"
-                visible: bridge.bannerLocked
+                visible: bridge.canOpenLastReadonly
                 text: qsTr("Open read-only")
                 onClicked: bridge.openLastReadonly()
             }

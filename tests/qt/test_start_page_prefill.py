@@ -142,7 +142,8 @@ def test_creating_a_batch_remembers_its_filing_fields(fresh, tmp_path):
     form.set("newBatchBox", 3, "value")
     form.find("startPage").setProperty("parentFolder", QUrl.fromLocalFile(str(tmp_path)))
     assert QMetaObject.invokeMethod(form.find("createBatch"), "click")
-    smoke._wait(bridge, lambda: bridge.hasBatch)
+    # the filing fields are saved from the commit, which may arrive a poll after the batch
+    smoke._wait(bridge, lambda: bridge.hasBatch and bridge.nextBox == 4)
     defaults = layout_defaults(bridge._prefs)
     assert (defaults.collection, defaults.album, defaults.section) == ("Family", "Maine", "b")
     assert (defaults.section_size, defaults.next_box) == (100, 4)

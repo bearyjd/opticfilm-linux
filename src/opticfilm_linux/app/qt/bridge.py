@@ -141,9 +141,6 @@ class Bridge(WorkflowBridge):
         self._slides = DictListModel(SLIDE_KEYS, self)
         self._sheet = SheetModel(TRAY_KEYS + ("slides",), self)
         self._pending: dict[tuple[int, int], dict[str, float]] = {}
-        self._opening: Path | None = None
-        self._last_attempt: Path | None = None
-        self._pending_layout: tuple[str, str, str, int, int] | None = None
         self._pending_export: tuple[int, str, str, str] | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
@@ -211,6 +208,7 @@ class Bridge(WorkflowBridge):
                     state.jpeg_size,
                 )
                 self._pending_export = None
+        self._remember(state)  # against the previous state, and before the window re-reads
         self._state = state
         self._trays.set_rows([_tray_dict(t) for t in state.trays])
         self._sheet.set_rows(sheet_rows(state))
@@ -218,15 +216,26 @@ class Bridge(WorkflowBridge):
         self._slides.set_rows(
             [] if number is None else [_slide_dict(number, c) for c in state.slides]
         )
-        if state.batch_name is not None and self._opening is not None:
-            remember_batch(self._prefs, self._opening)
-            self._opening = None
-            if self._pending_layout is not None:
-                remember_layout(self._prefs, *self._pending_layout)
-                self._pending_layout = None
         self.changed.emit()
         if replaced:
             self.batchReplaced.emit()
+
+    def _remember(self, state: AppState) -> None:
+        """Save what is new in ``state``: batches that attached and a committed filing layout."""
+        seen = max((a.revision for a in self._state.attached), default=0)
+        for attach in state.attached:
+            if attach.revision > seen:
+                remember_batch(self._prefs, attach.path)
+        commit = state.layout_commit
+        if commit is not None and commit != self._state.layout_commit and commit.collection:
+            remember_layout(
+                self._prefs,
+                commit.collection,
+                commit.album,
+                commit.section,
+                commit.section_size,
+                commit.box,
+            )
 
     trays = Property(QObject, lambda self: self._trays, constant=True)
     slides = Property(QObject, lambda self: self._slides, constant=True)
@@ -307,6 +316,13 @@ class Bridge(WorkflowBridge):
     bannerLocked = _p(  # noqa: N815
         bool, changed, lambda s, _: bool(s.banner and s.banner.detail.startswith(LOCKED_PREFIX))
     )
+    canOpenLastReadonly = _p(  # noqa: N815
+        bool,
+        changed,
+        lambda s, _: bool(
+            s.banner and s.banner.detail.startswith(LOCKED_PREFIX) and s.locked_dir is not None
+        ),
+    )
     hasExport = _p(bool, changed, lambda s, _: s.export is not None)  # noqa: N815
     exportRunning = _p(bool, changed, lambda s, _: bool(s.export and s.export.running))  # noqa: N815
     exportFinished = _p(bool, changed, lambda s, _: bool(s.export and s.export.finished))  # noqa: N815
@@ -382,14 +398,12 @@ class Bridge(WorkflowBridge):
     @Slot(str, bool)
     def openBatch(self, path: str, readonly: bool) -> None:  # noqa: N802
         self._pending.clear()
-        self._pending_layout = None
-        self._opening = self._last_attempt = Path(path)
         self._controller.open_batch(Path(path), readonly=readonly)
 
     @Slot()
     def openLastReadonly(self) -> None:  # noqa: N802
-        if self._last_attempt is not None:
-            self.openBatch(str(self._last_attempt), True)
+        if self._state.locked_dir is not None:
+            self.openBatch(str(self._state.locked_dir), True)
 
     @Slot(str)
     def forgetBatch(self, path: str) -> None:  # noqa: N802

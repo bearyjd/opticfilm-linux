@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from controller_helpers import make_controller, wait_all_in_review, wait_until
+from opticfilm_linux.app import commands
 from opticfilm_linux.batch.model import (
     SlideRecord,
     SlideStatus,
@@ -13,7 +14,9 @@ from opticfilm_linux.batch.model import (
 )
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import BatchError, BatchStore
+from opticfilm_linux.scanner.base import ScannerStatus
 from opticfilm_linux.scanner.fake import FakeScanner
+from opticfilm_linux.scanner.holder_latch import HolderLatch
 
 
 def _new(c, path, **kwargs):
@@ -372,3 +375,116 @@ def test_transition_refused_while_batch_change_pending(tmp_path, sweep600_dir, m
     finally:
         release.set()
         c.shutdown()
+
+
+@pytest.fixture
+def selected_tray(tmp_path, sweep600_dir, request):
+    """A collection batch with one scanned tray, selected and published."""
+    c = make_controller(sweep600_dir)
+    try:
+        _new(c, tmp_path / "b", section=getattr(request, "param", "a"))
+        wait_until(c, lambda: c.state().can_scan)
+        c.scan()
+        wait_all_in_review(c, 1)
+        wait_until(c, lambda: c.state().can_finish_box)
+        c.select_tray(1)
+        c._rebuild()
+        assert c.state().selected == 1
+        yield c
+    finally:
+        c.shutdown()
+
+
+def _finish_with_refresh(c, monkeypatch, next_box, during_write=lambda: None):
+    """Finish, refreshing right after the real advance; what was published, as pairs."""
+    published = []
+    advance = commands.advance_section
+
+    def publish():
+        c._rebuild()
+        published.append((c.state().section, c.state().selected))
+
+    def refreshed(store, *, next_box):
+        during_write()
+        try:
+            advance(store, next_box=next_box)
+        finally:
+            publish()
+
+    monkeypatch.setattr(commands, "advance_section", refreshed)
+    c.finish_box(next_box)
+    c._command.submit(lambda: None).result(timeout=60)
+    publish()
+    return published
+
+
+@pytest.mark.parametrize("click", [False, True], ids=["no click", "click during the write"])
+def test_the_new_section_is_never_published_with_the_old_tray(selected_tray, monkeypatch, click):
+    c = selected_tray
+    during = (lambda: c.select_tray(1)) if click else (lambda: None)
+    published = _finish_with_refresh(c, monkeypatch, False, during)
+    assert published == [("a", 1), ("b", None)]  # nothing is published until the job ends
+    assert c.state().can_finish_box  # the first view of "b" already has its buttons
+
+
+@pytest.mark.parametrize("selected_tray", ["f"], indirect=True)
+def test_a_refused_advance_leaves_the_view_as_it_was(selected_tray, monkeypatch):
+    c = selected_tray
+    published = _finish_with_refresh(c, monkeypatch, False)  # "f" is the last section
+    assert published == [("f", 1), ("f", 1)]
+    assert "last section" in c.state().banner.message
+    c._rebuild()  # and later refreshes are published again
+    c.select_tray(None)
+    c._rebuild()
+    assert c.state().selected is None
+
+
+def test_a_tray_clicked_while_the_new_layout_is_committed_is_dropped(selected_tray, monkeypatch):
+    c = selected_tray
+    commit = c._commit_layout
+
+    def clicked(store):
+        c.select_tray(1)
+        commit(store)
+
+    monkeypatch.setattr(c, "_commit_layout", clicked)
+    published = _finish_with_refresh(c, monkeypatch, False)
+    assert ("b", 1) not in published
+    assert published[-1] == ("b", None)
+
+
+@pytest.mark.parametrize("tray", [1, None], ids=["tray selected", "no tray selected"])
+def test_a_refresh_begun_before_finish_box_publishes_no_old_section(
+    selected_tray, monkeypatch, tray
+):
+    c = selected_tray
+    c._refresher.submit(lambda: None).result(10)  # no refresh from a tick is still running
+    c.select_tray(tray)
+    c._rebuild()
+    read, release = threading.Event(), threading.Event()
+    tokens = c._preview_tokens
+
+    def held(session, manifest):  # called after the manifest read
+        read.set()
+        assert release.wait(20)
+        return tokens(session, manifest)
+
+    c._holder_latch, c._latch_invalidated = HolderLatch.LATCHED, False
+    fault = (ScannerStatus.ERROR, c._begin_latch_operation())
+    monkeypatch.setattr(c, "_poll_status", lambda _session: fault)
+    monkeypatch.setattr(c, "_preview_tokens", held)
+    stale = threading.Thread(target=c._rebuild)
+    stale.start()
+    try:
+        assert read.wait(10)
+        c.finish_box(False)
+        c._command.submit(lambda: None).result(60)
+        committed = c.state()
+    finally:
+        release.set()
+        stale.join(20)
+    assert c.state() is committed  # the old layout is discarded
+    assert c._holder_latch is HolderLatch.UNKNOWN  # but its scanner status is applied
+    monkeypatch.undo()
+    c._rebuild()
+    assert (c.state().section, c.state().layout_commit.section) == ("b", "b")

@@ -9,7 +9,13 @@ import threading
 from collections.abc import Callable
 
 from opticfilm_linux.model import RawSweep, ScanSettings
-from opticfilm_linux.scanner.base import BUTTON_STATUSES, Scanner, ScannerStatus, StatusReading
+from opticfilm_linux.scanner.base import (
+    BUTTON_STATUSES,
+    FAULT_STATUSES,
+    Scanner,
+    ScannerStatus,
+    StatusReading,
+)
 
 PRESS_TTL_S = 2.0  # a press not taken within a few polls is stale: a paused UI must not act later
 
@@ -23,8 +29,10 @@ class StatusPoller:
         on_problem: Callable[[str, str], None],
         press_ttl_s: float = PRESS_TTL_S,
         begin_operation: Callable[[], int] = lambda: 0,
+        on_reading: Callable[[ScannerStatus, int], None] = lambda _status, _sequence: None,
     ) -> None:
         self._begin_operation = begin_operation
+        self._on_reading = on_reading
         self._request_sequence = 0
         self._status_sequence = 0
         self._scanner = scanner
@@ -71,6 +79,15 @@ class StatusPoller:
     def current(self) -> ScannerStatus:
         return self.snapshot()[0]
 
+    def peek(self) -> ScannerStatus:
+        """``current()`` without the lock or a report, for a caller holding the controller's lock:
+        ``_report`` takes that one under this one, so this one is never taken under it. ``_ask``
+        stores the status before it clears ``_started``, so this order reads no older answer."""
+        started = self._started
+        if started is not None and self._clock() - started > self._timeout_s:
+            return ScannerStatus.ERROR
+        return self._status
+
     def snapshot(self) -> tuple[ScannerStatus, int]:
         """Cached status and the generation of the request that observed it."""
         with self._lock:
@@ -92,6 +109,7 @@ class StatusPoller:
                 pressed = reading.eject_pressed
         except Exception as exc:  # the backend may raise anything; show it, keep polling
             status, problem = ScannerStatus.ERROR, f"{type(exc).__name__}: {exc}"
+        self._tell_reading(status)  # before it shows: no later answer can be seen ahead of it
         with self._lock:
             self._status_sequence = self._request_sequence
             self._status, self._started = status, None
@@ -103,6 +121,14 @@ class StatusPoller:
                 self._reported_error = False
         if problem is not None:
             self._report("Scanner error", problem)
+
+    def _tell_reading(self, status: ScannerStatus) -> None:
+        """Hand on every answer: a refresh may never sample one that a later answer replaces."""
+        started = self._started
+        overdue = started is not None and self._clock() - started > self._timeout_s
+        if overdue and status not in BUTTON_STATUSES + FAULT_STATUSES:
+            status = ScannerStatus.ERROR  # it was shown as an error while it was out
+        self._on_reading(status, self._request_sequence)
 
     def _report(self, message: str, detail: str) -> None:
         # The callback runs under the lock, so ``close()`` cannot return while one is in progress
