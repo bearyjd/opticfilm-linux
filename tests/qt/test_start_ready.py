@@ -260,6 +260,44 @@ def test_a_late_tray_row_gesture_during_finish_box_selects_nothing(
     assert controller._selection.keys == {(1, position) for position in range(1, 5)}
 
 
+@pytest.mark.parametrize("second", ["nextSectionButton", "primaryActionButton"])
+def test_after_a_poll_during_the_write_no_second_click_acts_on_the_unseen_section(
+    banner_window, tmp_path, monkeypatch, second
+):
+    bridge, root = banner_window
+    controller = bridge._controller
+    folder = _stored(tmp_path / "Fam", collection="Fam")
+    bridge.openBatch(str(folder), False)
+    smoke._wait(
+        bridge,
+        lambda: bridge.canScan and smoke._prop(root, "nextSectionButton", "enabled") is True,
+    )
+    entered, release = threading.Event(), threading.Event()
+    advance = commands.advance_section
+
+    def gated(store, *, next_box):
+        entered.set()
+        assert release.wait(20)
+        advance(store, next_box=next_box)
+
+    monkeypatch.setattr(commands, "advance_section", gated)
+    try:
+        smoke._click(root, "nextSectionButton")
+        assert entered.wait(10)
+        controller._refresher.submit(lambda: None).result(10)
+        bridge.poll()  # the window polls while the section is being written
+    finally:
+        release.set()
+    _drain(bridge)
+    smoke._click(root, second)  # before the next poll: the old section is still shown
+    _drain(bridge)
+    assert controller._scans_queued == 0 and not controller._session.runner.scan_pending()
+    manifest = controller._session.store.snapshot()
+    assert (manifest.section, manifest.trays) == ("b", ())
+    smoke._wait(bridge, lambda: smoke._prop(root, "nextSectionButton", "enabled") is True)
+    assert bridge._state.section == "b"
+
+
 def test_collectionless_batch_does_not_rewrite_layout(window, tmp_path):
     bridge, prefs = window
     remember_layout(prefs, "Family", "Maine", "c", 120, 3)
