@@ -19,6 +19,7 @@ from opticfilm_linux.app.controller import Controller
 from opticfilm_linux.app.prefs import (
     MemoryPrefs,
     last_writable,
+    last_writable_record,
     layout_defaults,
     recent_batches,
     remember_layout,
@@ -30,13 +31,14 @@ from opticfilm_linux.app.qt.app import create_engine, scanner_factory
 from opticfilm_linux.app.qt.bridge import Bridge
 from opticfilm_linux.app.qt.images import PreviewProvider
 from opticfilm_linux.batch import store as store_module
+from opticfilm_linux.batch.model import TrayRecord, TrayStage
 from opticfilm_linux.batch.store import BatchStore
 
 qapp = smoke.qapp
 
 
 def _build(sweep600_dir, prefs):
-    controller = Controller(scanner_factory(sweep600_dir))
+    controller = Controller(scanner_factory(sweep600_dir), reopen_prefs=lambda: prefs)
     bridge = Bridge(controller, prefs, demo_dpi=600)
     provider = PreviewProvider(lambda n, p, k: controller.preview_path(n, p, k))
     engine, warnings = create_engine(bridge, provider, size=(1220, 780))
@@ -81,6 +83,7 @@ def test_overlapping_opens_remember_what_attached(window, tmp_path):
     bridge.poll()
     assert _recent(prefs) == [] and last_writable(prefs) is None
     bridge.openBatch(str(a), False)
+    _drain(bridge)
     smoke._wait(bridge, lambda: _recent(prefs) == [a])
     assert last_writable(prefs) == a
 
@@ -198,6 +201,30 @@ def test_readonly_open_is_not_last_writable(window, tmp_path):
     smoke._wait(bridge, lambda: bridge.hasBatch)
     assert _recent(prefs) == [b, a]
     assert last_writable(prefs) == a
+
+
+def test_writable_attach_is_remembered_before_polling(qapp, sweep600_dir, tmp_path):
+    writes = []
+
+    class RecordingPrefs(MemoryPrefs):
+        def set(self, key, value):
+            writes.append(threading.get_ident())
+            super().set(key, value)
+
+    prefs = RecordingPrefs()
+    bridge, engine = _build(sweep600_dir, prefs)
+    directory = _stored(tmp_path / "Last")
+    try:
+        writes.clear()
+        bridge.openBatch(str(directory), False)
+        _drain(bridge)
+        assert not bridge.hasBatch  # the bridge has not consumed the attach yet
+        info = directory.stat()
+        assert last_writable_record(prefs) == (directory, (info.st_dev, info.st_ino))
+        assert writes and threading.get_ident() not in writes
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
 
 
 def test_finish_box_then_close_updates_next_box(window, tmp_path):
@@ -322,8 +349,7 @@ def test_opening_does_not_rewrite_layout(window, tmp_path):
     assert layout_defaults(prefs) == before
 
 
-def _reopen(bridge, prefs, directory):
-    remember_writable(prefs, directory)
+def _reopen(bridge):
     bridge.reopenLast()
     _drain(bridge)
     smoke._wait(bridge, lambda: bridge.hasBatch or bridge.hasBanner)
@@ -331,11 +357,12 @@ def _reopen(bridge, prefs, directory):
 
 def test_reopen_last_opens_writable_and_shows_main_page(qapp, sweep600_dir, tmp_path):
     prefs = MemoryPrefs()
+    _record_writable_attach(sweep600_dir, prefs, _stored(tmp_path / "Last"))
     bridge, engine = _build(sweep600_dir, prefs)
     try:
         root = engine.rootObjects()[0]
         assert root.findChild(QObject, "startPage") is not None
-        _reopen(bridge, prefs, _stored(tmp_path / "Last"))
+        _reopen(bridge)
         assert bridge.hasBatch and not bridge.readonly and bridge.batchName == "Last"
         smoke._wait(bridge, lambda: root.findChild(QObject, "mainPage") is not None)
     finally:
@@ -343,9 +370,66 @@ def test_reopen_last_opens_writable_and_shows_main_page(qapp, sweep600_dir, tmp_
         engine.deleteLater()
 
 
-def test_reopen_missing_batch_explains(window, tmp_path):
+def _record_writable_attach(sweep_dir, prefs, directory):
+    bridge, engine = _build(sweep_dir, prefs)
+    try:
+        bridge.openBatch(str(directory), False)
+        smoke._wait(bridge, lambda: bridge.hasBatch)
+        assert last_writable(prefs) == directory
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["replaced-directory", "legacy-path-only"])
+def test_unverified_startup_batch_prompts_to_reopen_without_writes(
+    qapp, sweep600_dir, tmp_path, monkeypatch, legacy
+):
+    prefs = MemoryPrefs()
+    path = _stored(tmp_path / "Last")
+    if legacy:
+        prefs.set("last_writable_batch", str(path))
+    else:
+        _record_writable_attach(sweep600_dir, prefs, path)
+        path.rename(tmp_path / "Moved")
+        _stored(path)
+    with BatchStore.open(path) as store:
+        interrupted = TrayRecord(number=1, stage=TrayStage.SCANNING)
+        store.update(lambda manifest: dataclasses.replace(manifest, trays=(interrupted,)))
+    (path / "batch.lock").unlink()
+    before = path.stat().st_mtime_ns, (path / "batch.json").read_bytes()
+    writes = []
+
+    def observe_write(method):
+        def observe(*args, **kwargs):
+            writes.append(method.__name__)
+            return method(*args, **kwargs)
+
+        return observe
+
+    for name in ("_acquire_lock", "_check_writable"):
+        monkeypatch.setattr(store_module, name, observe_write(getattr(store_module, name)))
+    bridge, engine = _build(sweep600_dir, prefs)
+    try:
+        _reopen(bridge)
+        assert writes == []
+        assert list(path.iterdir()) == [path / "batch.json"]
+        assert (path.stat().st_mtime_ns, (path / "batch.json").read_bytes()) == before
+        assert not bridge.hasBatch and not bridge.bannerLocked and bridge.hasBanner
+        assert "Open the batch manually." in bridge.bannerMessage and "Last" in bridge.bannerMessage
+        root = engine.rootObjects()[0]
+        assert root.findChild(QObject, "startPage") is not None
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
+def test_reopen_missing_batch_explains(window, sweep600_dir, tmp_path):
     bridge, prefs = window
-    _reopen(bridge, prefs, tmp_path / "Gone")
+    directory = _stored(tmp_path / "Gone")
+    _record_writable_attach(sweep600_dir, prefs, directory)
+    directory.rename(tmp_path / "Moved")
+    _reopen(bridge)
     assert not bridge.hasBatch and not bridge.bannerLocked
     assert bridge.bannerMessage == (
         "The last batch, Gone, could not be found. Open another or create one."
@@ -353,36 +437,39 @@ def test_reopen_missing_batch_explains(window, tmp_path):
     assert not (tmp_path / "Gone").exists()  # a reopen never creates anything
 
 
-def test_reopen_locked_batch_stays_on_start_page(window, tmp_path):
-    bridge, prefs = window
+def test_reopen_locked_batch_stays_on_start_page(banner_window, sweep600_dir, tmp_path):
+    bridge, root = banner_window
     locked = _stored(tmp_path / "Locked")
+    _record_writable_attach(sweep600_dir, bridge._prefs, locked)
     holder = BatchStore.open(locked)
     try:
-        _reopen(bridge, prefs, locked)
+        _locked_banner(bridge, root, bridge.reopenLast, locked)
         assert bridge.bannerLocked and not bridge.hasBatch
         assert bridge._state.locked_dir == locked and bridge._state.attached == ()
+        _opens_read_only(bridge, root, locked)
     finally:
         holder.close()
 
 
-def test_reopen_unreadable_manifest_stays_on_start_page(window, tmp_path):
+def test_reopen_unreadable_manifest_stays_on_start_page(window, sweep600_dir, tmp_path):
     bridge, prefs = window
     broken = _stored(tmp_path / "Broken")
+    _record_writable_attach(sweep600_dir, prefs, broken)
     (broken / "batch.json").write_text("{garbage")
-    _reopen(bridge, prefs, broken)
+    _reopen(bridge)
     assert not bridge.hasBatch and bridge.bannerMessage.startswith("Could not open the batch")
     BatchStore.create(tmp_path / "Other", "Other").close()  # nothing else is disturbed
     assert (broken / "batch.json").read_text() == "{garbage"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write in a read-only folder")
-def test_reopen_unwritable_batch_stays_on_start_page(window, tmp_path):
+def test_reopen_unwritable_batch_stays_on_start_page(window, sweep600_dir, tmp_path):
     bridge, prefs = window
     fixed = _stored(tmp_path / "Fixed")
-    BatchStore.open(fixed).close()  # the lock file exists and stays writable
+    _record_writable_attach(sweep600_dir, prefs, fixed)
     fixed.chmod(0o555)
     try:
-        _reopen(bridge, prefs, fixed)
+        _reopen(bridge)
         assert not bridge.hasBatch and not bridge.bannerLocked
         assert "cannot write in the batch folder" in bridge.bannerMessage
     finally:
@@ -420,6 +507,18 @@ def _isolate_main(monkeypatch, tmp_path):
     monkeypatch.setenv(app_module.WINDOW_SIZE_ENV, "1220x780")
 
 
+def _keep_created_engines(monkeypatch):
+    engines = []
+
+    def kept_engine(*args, **kwargs):
+        engine, warnings = create_engine(*args, **kwargs)
+        engines.append(engine)
+        return engine, warnings
+
+    monkeypatch.setattr(app_module, "create_engine", kept_engine)
+    return engines
+
+
 def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monkeypatch):
     _isolate_main(monkeypatch, tmp_path)
     started, reopened, ran = [], [], []
@@ -429,14 +528,7 @@ def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monke
         started.append(self)
         start(self)
 
-    engines = []
-
-    def kept_engine(*args, **kwargs):
-        engine, warnings = create_engine(*args, **kwargs)
-        engines.append(engine)
-        return engine, warnings
-
-    monkeypatch.setattr(app_module, "create_engine", kept_engine)
+    engines = _keep_created_engines(monkeypatch)
     monkeypatch.setattr(Bridge, "start", spy_start)
     monkeypatch.setattr(Bridge, "reopenLast", lambda self: reopened.append(self))
     monkeypatch.setattr(type(QApplication.instance()), "exec", lambda *_: ran.append(1) or 0)
@@ -467,18 +559,15 @@ def test_a_demo_attach_leaves_what_the_next_normal_launch_reopens(
         app_module, "scanner_factory", lambda fake: demo_factory(fake) if fake else no_scanner(fake)
     )
     real, demo = _stored(tmp_path / "Real"), _stored(tmp_path / "Demo")
-    remember_writable(settings_module.QSettingsPrefs(), real)
-    bridges, engines, reopened = [], [], []
+    info = real.stat()
+    identity = (info.st_dev, info.st_ino)
+    remember_writable(settings_module.QSettingsPrefs(), real, identity)
+    bridges, reopened = [], []
     start = Bridge.start
 
     def spy_start(self):
         bridges.append(self)
         start(self)
-
-    def kept_engine(*args, **kwargs):
-        engine, warnings = create_engine(*args, **kwargs)
-        engines.append(engine)
-        return engine, warnings
 
     def session(*_):
         bridge = bridges[-1]
@@ -490,9 +579,11 @@ def test_a_demo_attach_leaves_what_the_next_normal_launch_reopens(
         bridge.shutdown()
         return 0
 
-    monkeypatch.setattr(app_module, "create_engine", kept_engine)
+    engines = _keep_created_engines(monkeypatch)
     monkeypatch.setattr(Bridge, "start", spy_start)
-    monkeypatch.setattr(Controller, "reopen_batch", lambda _self, path: reopened.append(path))
+    monkeypatch.setattr(
+        Controller, "reopen_batch", lambda _self, path, identity: reopened.append((path, identity))
+    )
     monkeypatch.setattr(type(QApplication.instance()), "exec", session)
     names = {name: getattr(qapp, name)() for name in APP_NAMES}
     try:
@@ -500,7 +591,7 @@ def test_a_demo_attach_leaves_what_the_next_normal_launch_reopens(
         prefs = settings_module.QSettingsPrefs()
         assert _recent(prefs) == [demo]  # the demo attach was seen and listed
         assert app_module.main([]) == 0
-        assert reopened == [real] and last_writable(prefs) == real
+        assert reopened == [(real, identity)] and last_writable(prefs) == real
     finally:
         for engine in engines:
             engine.deleteLater()

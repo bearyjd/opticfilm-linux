@@ -109,7 +109,12 @@ def _open_interrupted(sweep_dir, directory, command):
     scanner = ScanRecordingScanner(sweep_dir, (ScannerStatus.READY,))
     c = Controller(lambda _dpi: scanner, next_strip=True)
     try:
-        getattr(c, command)(_interrupted_batch(directory))
+        _interrupted_batch(directory)
+        if command == "reopen_batch":
+            info = directory.stat()
+            c.reopen_batch(directory, (info.st_dev, info.st_ino))
+        else:
+            c.open_batch(directory)
         wait_until(c, lambda: c.state().batch_dir == directory and c.state().can_eject)
         c._command.submit(lambda: None).result(10)
         c._holder_pool.submit(lambda: None).result(10)

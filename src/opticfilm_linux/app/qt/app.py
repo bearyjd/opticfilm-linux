@@ -180,13 +180,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    demo_dpi = None
-    if args.fake is not None:
-        try:
-            demo_dpi = sweep_dpi(args.fake)
-        except SweepFormatError as exc:
-            print(f"error: {exc}", file=sys.stderr)  # noqa: T201
-            return EXIT_BAD_ARGS
+    try:
+        demo_dpi = sweep_dpi(args.fake) if args.fake is not None else None
+    except SweepFormatError as exc:
+        print(f"error: {exc}", file=sys.stderr)  # noqa: T201
+        return EXIT_BAD_ARGS
     try:
         from PySide6.QtGui import QGuiApplication  # noqa: PLC0415
         from PySide6.QtWidgets import QApplication  # noqa: PLC0415
@@ -211,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         eject_button=eject_button_enabled(),
         **startup_switches(prefs),
         eject_watch=None if args.fake is not None else EjectWatch(),  # demo mode: no scanner
+        reopen_prefs=QSettingsPrefs if args.fake is None else None,
     )
     bridge = Bridge(
         controller,
@@ -218,7 +217,6 @@ def main(argv: list[str] | None = None) -> int:
         demo_dpi,
         load_command_text=load_command_text(),
         load_runner_note=load_runner_note(),
-        remember_reopen=args.fake is None,
     )
     provider = PreviewProvider(lambda n, p, kind: controller.preview_path(n, p, kind))
     engine, warnings = create_engine(bridge, provider)

@@ -34,6 +34,7 @@ from opticfilm_linux.app.jobs import (
 from opticfilm_linux.app.lifecycle_commands import LifecycleCommands
 from opticfilm_linux.app.load_and_scan import LOAD_READY_TIMEOUT_S, LoadAndScanCommands
 from opticfilm_linux.app.messages import failure_text, scanner_problem_text
+from opticfilm_linux.app.prefs import Prefs
 from opticfilm_linux.app.preview_tokens import PreviewTokens
 from opticfilm_linux.app.recovery_checks import RecoveryChecks
 from opticfilm_linux.app.sandbox import host_terminal_hint
@@ -119,8 +120,11 @@ class Controller(
         update_exported_metadata_automatically: bool = True,  # JPEGs follow description/date edits
         load_ready_timeout_s: float = LOAD_READY_TIMEOUT_S,
         load_clock: Callable[[], float] = time.monotonic,  # the READY wait's own clock
+        *,
+        reopen_prefs: Callable[[], Prefs] | None = None,
     ) -> None:
         self._factory = scanner_factory
+        self._reopen_prefs = reopen_prefs
         self._watch_poller: StatusPoller | None = None  # the last session's, for the idle check
         self._eject_watch = eject_watch  # the background watcher to step aside; None: no such unit
         self._next_strip = next_strip_enabled() if next_strip is None else next_strip
@@ -401,7 +405,6 @@ class Controller(
         holder = None
         scanner = None
         try:
-            target = store.directory.resolve()  # a link retargeted later must not be followed
             if not readonly:
                 if self._eject_watch is not None:
                     self._eject_watch.yield_to_app()  # raises if it stays up: no scanner open
@@ -415,6 +418,7 @@ class Controller(
                     on_reading=self._note_scanner_reading,
                 )
                 runner = BatchRunner(store, CachedStatusScanner(scanner, poller))
+                store.check_identity()
                 runner.resume()
                 holder = scanner if isinstance(scanner, HolderControl) else None
         except BaseException:
@@ -426,7 +430,6 @@ class Controller(
             raise
         self._attach_session(
             _Session(store, runner, poller, holder, scanner, store.snapshot().defaults.auto_export),
-            target,
         )
         if not readonly:
             due = self._auto_pipeline(store).resume()
@@ -436,7 +439,7 @@ class Controller(
         if readonly:
             self._restore_eject_watch()  # no scanner is opened for a read-only batch
 
-    def _attach_session(self, session: _Session, target: Path) -> None:
+    def _attach_session(self, session: _Session) -> None:
         manifest = session.store.snapshot()
         trays = manifest.trays
         order = self._sheet_selection_order(manifest)
@@ -445,7 +448,7 @@ class Controller(
             self._latch_applied = self._latch_sequence
             self._session = session
             self._batch_session += 1
-            entry = Attach(self._batch_session, target, session.runner is None)
+            entry = Attach(self._batch_session, session.store.directory, session.runner is None)
             self._attached = (*self._attached, entry)[-ATTACHES_KEPT:]
             self._forget_scan_openings()
             self._reset_load_phase()
