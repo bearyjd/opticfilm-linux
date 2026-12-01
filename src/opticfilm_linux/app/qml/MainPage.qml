@@ -51,7 +51,48 @@ Kirigami.Page {
     // and the least any fixed toolbar item may shrink to (they fill up to their natural width, so
     // they give way before the toolbar is starved).
     readonly property real toolbarFloor: Theme.controlHeight
-    readonly property real headerInset: width < 7 * toolbarFloor ? Theme.spacingSmall / 2 : Theme.spacing
+    // Every text the primary button can carry: the header is sized for the longest, so it does
+    // not reflow when the scanner state changes.
+    readonly property var primaryLabels: ({
+        loading: qsTr("Loading the holder…"), waiting: qsTr("Waiting for the scanner…"),
+        scanning: qsTr("Scanning…"), scan: qsTr("Scan"),
+        loadAndScan: qsTr("Holder latched – Load & scan"), loadNext: qsTr("Load next holder"),
+        firstLoad: qsTr("First load…"), restart: qsTr("Restart scanner…")
+    })
+    readonly property real usualInset: width < 7 * toolbarFloor ? Theme.spacingSmall / 2 : Theme.spacing
+    // Narrower gaps and edges, only when they are what makes the header fit one row, or the buttons
+    // keep their width on one line.
+    readonly property bool tightHeader: {
+        const usual = Theme.spacingSmall;
+        const tight = usual / 2;
+        const gains = need => need(usual) > width - 2 * usualInset && need(tight) <= width - 2 * tight;
+        return gains(oneRow) || gains(buttonLine);
+    }
+    readonly property real headerInset: tightHeader ? Theme.spacingSmall / 2 : usualInset
+    readonly property real buttonGap: tightHeader ? Theme.spacingSmall / 2 : Theme.spacingSmall
+    // The width the whole header needs on one row, the batch name at its narrowest.
+    function oneRow(gap) {
+        return narrowest(identityGrid) + gap + buttonLine(gap);
+    }
+    // The width one line of header buttons needs: the primary at its longest text, Next section and
+    // Finish box in full, the rest at their narrowest. It never reads an actual width.
+    function buttonLine(gap) {
+        let total = 0;
+        let shown = 0;
+        for (let i = 0; i < buttonGrid.children.length; i++) {
+            const item = buttonGrid.children[i];
+            if (!item.visible)
+                continue;
+            if (item === primaryButton)
+                total += buttonGrid.longestPrimary;
+            else if (item === nextSectionButton || item === finishBoxButton)
+                total += Math.ceil(item.implicitWidth);
+            else
+                total += item.Layout.minimumWidth;
+            shown += 1;
+        }
+        return total + Math.max(0, shown - 1) * gap;
+    }
     // The width a header grid needs to hold all its visible items, at their narrowest, on one line.
     function narrowest(grid) {
         let total = 0;
@@ -291,18 +332,18 @@ Kirigami.Page {
     }
 
     header: QQC2.ToolBar {
-        // The batch and box sit beside Scan. Where one line cannot hold them, the primary button
-        // at its full width and the rest at their narrowest, they go above; a group too wide even
-        // for its own line wraps. The primary button names motor actions: it is cut only when
-        // its own line cannot hold it, and the batch name grows only into what is left over.
+        // The batch and box sit beside Scan only where one line holds them at their narrowest, the
+        // motor buttons in full and the rest at their narrowest; else they go above. A group too
+        // wide even for its own line wraps. The primary button names motor actions: it is cut only
+        // when its own line cannot hold it, and the batch name grows only into what is left over.
         GridLayout {
             id: headerGrid
             anchors.fill: parent
             anchors.leftMargin: page.headerInset
             anchors.rightMargin: page.headerInset
-            columnSpacing: Theme.spacingSmall
+            columnSpacing: page.buttonGap
             rowSpacing: Theme.spacingSmall / 2
-            columns: page.narrowest(identityGrid) + columnSpacing + page.narrowest(buttonGrid) <= width ? 2 : 1
+            columns: page.oneRow(page.buttonGap) <= width ? 2 : 1
 
             // Where the next scan goes. The name gives way first; the box is never cut.
             GridLayout {
@@ -335,13 +376,40 @@ Kirigami.Page {
             }
             GridLayout {
                 id: buttonGrid
-                columnSpacing: Theme.spacingSmall
+                // False where even their own line is too narrow: Next section and Finish box then
+                // give way, and the primary button gets what is left.
+                readonly property bool holdsAll: page.buttonLine(page.buttonGap) <= headerGrid.width
+                readonly property real longestPrimary: {
+                    let widest = 0;
+                    for (let i = 0; i < primaryProbes.count; i++) {
+                        const probe = primaryProbes.itemAt(i);
+                        if (probe)
+                            widest = Math.max(widest, probe.implicitWidth);
+                    }
+                    return Math.ceil(widest);
+                }
+                columnSpacing: page.buttonGap
                 rowSpacing: Theme.spacingSmall / 2
                 columns: page.toolbarFloor + page.besideFirst(buttonGrid, children.length) <= headerGrid.width ? children.length : 3
 
                 PillButton {
+                    id: primaryButton
                     objectName: "primaryActionButton"
-                    text: bridge.scanPending ? (bridge.loadScanPhase === "loading" ? qsTr("Loading the holder…") : bridge.loadScanPhase === "waiting_ready" ? qsTr("Waiting for the scanner…") : qsTr("Scanning…")) : bridge.canScan ? qsTr("Scan") : bridge.canLoadAndScan ? qsTr("Holder latched – Load & scan") : bridge.canLoadNext ? qsTr("Load next holder") : bridge.canFirstLoad ? qsTr("First load…") : bridge.canConfirmScanner ? qsTr("Restart scanner…") : qsTr("Scan")
+                    readonly property var labels: page.primaryLabels
+                    text: bridge.scanPending ? (bridge.loadScanPhase === "loading" ? labels.loading : bridge.loadScanPhase === "waiting_ready" ? labels.waiting : labels.scanning) : bridge.canScan ? labels.scan : bridge.canLoadAndScan ? labels.loadAndScan : bridge.canLoadNext ? labels.loadNext : bridge.canFirstLoad ? labels.firstLoad : bridge.canConfirmScanner ? labels.restart : labels.scan
+                    // The same button, hidden, once per text: their widest is what the header reserves.
+                    Repeater {
+                        id: primaryProbes
+                        model: Object.values(page.primaryLabels)
+                        PillButton {
+                            required property string modelData
+                            visible: false
+                            text: modelData
+                            font: primaryButton.font
+                            icon.name: primaryButton.icon.name
+                            highlighted: true
+                        }
+                    }
                     icon.name: "scanner"
                     highlighted: true
                     Layout.fillWidth: true
@@ -354,10 +422,11 @@ Kirigami.Page {
                     onClicked: page.primaryAction()
                 }
                 QQC2.Button {
+                    id: nextSectionButton
                     objectName: "nextSectionButton"
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    Layout.minimumWidth: page.toolbarFloor
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: buttonGrid.holdsAll ? Math.ceil(implicitWidth) : page.toolbarFloor
                     clip: true
                     text: qsTr("Next section")
                     visible: bridge.collection !== ""
@@ -365,10 +434,11 @@ Kirigami.Page {
                     onClicked: bridge.finishBox(false)
                 }
                 QQC2.Button {
+                    id: finishBoxButton
                     objectName: "finishBoxButton"
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    Layout.minimumWidth: page.toolbarFloor
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: buttonGrid.holdsAll ? Math.ceil(implicitWidth) : page.toolbarFloor
                     clip: true
                     text: qsTr("Finish box")
                     visible: bridge.collection !== ""

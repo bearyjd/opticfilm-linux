@@ -107,9 +107,7 @@ def _assert_toolbar_readable(engine, root):
     floor = smoke._prop(root, "mainPage", "toolbarFloor")
     assert primary.rect.width >= floor and window.contains(primary.rect), primary.rect
     assert identity.rect.x < box.rect.x
-    assert (
-        _beside(box.rect, primary.rect) if root.width() >= 720 else _above(box.rect, primary.rect)
-    )
+    assert _above(box.rect, primary.rect)  # no room beside the motor buttons in full
     more = action_button_rect(SimpleNamespace(root=root), 'item.action.tooltip === "More Actions"')
     assert more and window.contains(more), more
     assert named(nodes, "secondaryActionToolBar").rect.contains(more), more
@@ -198,7 +196,7 @@ def test_the_header_takes_a_second_row_only_when_one_cannot_hold_it(sweep600_dir
         box = Rect(*case["labels"]["batchBox"])
         primary = Rect(*case["buttons"]["primaryActionButton"])
         width, height = case["size"]
-        assert (_above if width < 600 else _beside)(box, primary), case
+        assert (_above if width <= 800 else _beside)(box, primary), case
         middles = {round(y + height_ / 2) for _x, y, _w, height_ in case["buttons"].values()}
         assert len(middles) == 1, case  # the buttons themselves stay on one row
         if height >= 540:  # what the short-window layout tests require of the review
@@ -244,6 +242,36 @@ def test_the_batch_name_never_clips_the_primary_button(long_batch, size):
         assert identity.rect.width >= floor and window.contains(identity.rect), seen
         assert primary.rect.width >= natural, seen
         assert window.contains(primary.rect), seen
+
+
+MOTOR_ROW = ("primaryActionButton", "nextSectionButton", "finishBoxButton")
+HEADER_ITEMS = ("batchIdentity", "batchBox", "secondaryActionToolBar") + MOTOR_ROW
+
+
+@pytest.mark.parametrize("size", ((640, 540), (720, 540), (800, 600)))
+def test_the_section_buttons_keep_their_width_beside_every_primary_label(long_batch, size):
+    bridge, engine, root = long_batch
+    _resize(bridge, root, size)
+    window = Rect(0, 0, *size)
+    rows = {}
+    for label in PRIMARY_LABELS:
+        nodes = _labelled_header(engine, root, label)
+        for name in MOTOR_ROW:
+            button = nodes[name]
+            seen = (label, name, button.rect, button.prop("implicitWidth"))
+            assert button.rect.width >= button.prop("implicitWidth"), seen
+            assert window.contains(button.rect), seen
+        more = action_button_rect(
+            SimpleNamespace(root=root), 'item.action.tooltip === "More Actions"'
+        )
+        assert more and window.contains(more), (label, more)
+        rows[label] = [round(nodes[n].rect.y + nodes[n].rect.height / 2) for n in HEADER_ITEMS]
+    assert len({tuple(middles) for middles in rows.values()}) == 1, rows
+
+
+def test_the_header_is_sized_for_every_text_the_primary_button_can_carry(long_batch):
+    labels = smoke._prop(long_batch[2], "mainPage", "primaryLabels")
+    assert sorted(labels.toVariant().values()) == sorted(PRIMARY_LABELS)
 
 
 def test_a_primary_button_too_wide_for_its_row_gets_all_that_is_left(long_batch):
