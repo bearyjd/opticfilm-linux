@@ -133,3 +133,16 @@ def test_a_locked_open_publishes_the_locked_folder(c, tmp_path):
         assert c.state().locked_dir is None
     finally:
         holder.close()
+
+
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+def test_an_attach_records_where_a_folder_link_pointed(c, tmp_path, monkeypatch, relative):
+    a, b = _stored(tmp_path / "A"), _stored(tmp_path / "B")
+    link = tmp_path / "current"
+    link.symlink_to(a, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    c.open_batch(link.relative_to(tmp_path) if relative else link)
+    wait_until(c, lambda: c.state().attached != ())
+    link.unlink()
+    link.symlink_to(b, target_is_directory=True)  # retargeted before the next start
+    assert [x.path for x in c.state().attached] == [a]

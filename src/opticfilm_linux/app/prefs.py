@@ -198,9 +198,11 @@ def remember_writable(prefs: Prefs, path: Path) -> None:
 
 
 def last_writable(prefs: Prefs) -> Path | None:
-    """The batch folder last opened for writing; None when there is none (or it was forgotten)."""
-    value = prefs.get(LAST_WRITABLE_KEY) or ""
-    return Path(value) if value.strip() else None
+    """The batch folder last opened for writing; None when there is none (or it was forgotten).
+
+    A relative value is refused: it would name a batch under whatever the launch directory is."""
+    path = Path(prefs.get(LAST_WRITABLE_KEY) or "")
+    return path if path.is_absolute() else None
 
 
 def batch_subfolder(parent: Path, name: str) -> Path:

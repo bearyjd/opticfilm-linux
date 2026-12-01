@@ -400,6 +400,7 @@ class Controller(
         holder = None
         scanner = None
         try:
+            target = store.directory.resolve()  # a link retargeted later must not be followed
             if not readonly:
                 if self._eject_watch is not None:
                     self._eject_watch.yield_to_app()  # raises if it stays up: no scanner open
@@ -422,7 +423,8 @@ class Controller(
             self._restore_eject_watch()
             raise
         self._attach_session(
-            _Session(store, runner, poller, holder, scanner, store.snapshot().defaults.auto_export)
+            _Session(store, runner, poller, holder, scanner, store.snapshot().defaults.auto_export),
+            target,
         )
         if not readonly:
             due = self._auto_pipeline(store).resume()
@@ -432,7 +434,7 @@ class Controller(
         if readonly:
             self._restore_eject_watch()  # no scanner is opened for a read-only batch
 
-    def _attach_session(self, session: _Session) -> None:
+    def _attach_session(self, session: _Session, target: Path) -> None:
         manifest = session.store.snapshot()
         trays = manifest.trays
         order = self._sheet_selection_order(manifest)
@@ -441,7 +443,7 @@ class Controller(
             self._latch_applied = self._latch_sequence
             self._session = session
             self._batch_session += 1
-            entry = Attach(self._batch_session, session.store.directory, session.runner is None)
+            entry = Attach(self._batch_session, target, session.runner is None)
             self._attached = (*self._attached, entry)[-ATTACHES_KEPT:]
             self._forget_scan_openings()
             self._reset_load_phase()

@@ -194,3 +194,10 @@ def test_a_huge_stored_section_size_is_capped_at_the_form_limit():
     prefs = MemoryPrefs()
     prefs.set(preferences.LAST_SECTION_SIZE_KEY, "99999999")
     assert layout_defaults(prefs).section_size == preferences.MAX_SECTION_SIZE == 999
+
+
+@pytest.mark.parametrize("value", ["batch", "./batch", "../batch", "~/batch", "   "])
+def test_a_relative_startup_batch_is_not_reopened(value):
+    prefs = MemoryPrefs()
+    prefs.set(preferences.LAST_WRITABLE_KEY, value)
+    assert preferences.last_writable(prefs) is None
