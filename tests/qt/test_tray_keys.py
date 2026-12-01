@@ -31,7 +31,12 @@ KEYS = {
     "load": Qt.Key.Key_L,
     "export": Qt.Key.Key_X,
     "finish": Qt.Key.Key_F,
+    "return": Qt.Key.Key_Return,
+    "keypad_enter": Qt.Key.Key_Enter,
 }
+
+
+ENTER_KEYS = ("return", "keypad_enter")
 
 
 class TrayScanner(FakeScanner):
@@ -77,9 +82,11 @@ def tray(qapp, sweep600_dir, tmp_path, monkeypatch):
 
 def _press(root, name, repeat=False, modifiers=Qt.KeyboardModifier.NoModifier):
     key = KEYS[name]
-    text = chr(key).lower()
-    event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers, text, repeat)
-    QCoreApplication.sendEvent(root, event)
+    text = "\r" if name in ENTER_KEYS else chr(key).lower()
+    if name == "keypad_enter":
+        modifiers |= Qt.KeyboardModifier.KeypadModifier
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QCoreApplication.sendEvent(root, QKeyEvent(kind, key, modifiers, text, repeat))
     QTest.qWait(30)
 
 
@@ -96,6 +103,8 @@ def _record(bridge, monkeypatch):
     monkeypatch.setattr(controller, "scan", lambda: log.append("scan"))
     monkeypatch.setattr(controller, "eject_holder", lambda: log.append("eject"))
     monkeypatch.setattr(controller, "load_next_holder", lambda: log.append("load"))
+    monkeypatch.setattr(controller, "load_and_scan", lambda: log.append("load_and_scan"))
+    monkeypatch.setattr(controller, "first_load", lambda: log.append("first_load"))
     monkeypatch.setattr(controller, "finish_box", lambda next_box: log.append(f"finish{next_box}"))
     return log
 
@@ -239,7 +248,7 @@ def test_f_without_a_collection_does_nothing(tray, monkeypatch):
     assert _open_count(root, "finishBoxDialog") == [False]
 
 
-@pytest.mark.parametrize("name", ["scan", "eject", "load", "finish"])
+@pytest.mark.parametrize("name", ["scan", "eject", "load", "finish", *ENTER_KEYS])
 def test_keys_do_nothing_while_a_modal_dialog_is_open(tray, monkeypatch, name):
     bridge, root, _calls, _warnings = tray
     log = _record(bridge, monkeypatch)
@@ -249,15 +258,22 @@ def test_keys_do_nothing_while_a_modal_dialog_is_open(tray, monkeypatch, name):
         can_eject=True,
         can_load_next=True,
         can_finish_box=True,
+        can_load_and_scan=False,
         readonly=False,
     )
     bridge._trays.set_rows([{"number": 1}])
     QTest.qWait(30)
+    if name in ENTER_KEYS:  # without a dialog the key does act
+        _press(root, name)
+        assert log == ["scan"]
+        log.clear()
+    monkeypatch.setattr(bridge._controller, "export", lambda *a, **k: log.append("export"))
     export = _dialog(root, "exportDialog")
     _press(root, "export")
     _wait(bridge, lambda: export.property("opened"), label="export dialog")
     _press(root, name)
     assert log == []
+    assert export.property("visible")
     assert _open_count(root, "finishBoxDialog") == [False]
 
 
@@ -315,9 +331,9 @@ def test_keys_typed_into_a_text_field_do_nothing(tray, monkeypatch):
     _force(bridge, can_scan=True, can_eject=True, can_load_next=True, can_finish_box=True)
     field = root.findChild(QQuickItem, "metaDescription")
     assert field is not None
-    field.forceActiveFocus()
-    QTest.qWait(30)
     for name in KEYS:
+        field.forceActiveFocus()  # Enter in the field saves it and hands the focus back
+        QTest.qWait(30)
         _press(root, name)
     assert log == []
 

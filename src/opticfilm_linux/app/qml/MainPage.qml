@@ -122,7 +122,7 @@ Kirigami.Page {
         return widest.reduce((total, width) => total + width + grid.columnSpacing, 0);
     }
 
-    readonly property string shortcutText: qsTr("Ctrl+A select all · Shift+click range · Space accept toggle · A accept · R reject · N needs look · [ ] rotate · M mirror · Ctrl+Z undo (outside text fields) · S scan · E eject · L load next holder · X export · F finish box · Enter load & scan (when switched on)")
+    readonly property string shortcutText: qsTr("Ctrl+A select all · Shift+click range · Space accept toggle · A accept · R reject · N needs look · [ ] rotate · M mirror · Ctrl+Z undo (outside text fields) · S scan · E eject · L load next holder · X export · F finish box · Enter scan (or load & scan when switched on)")
 
     function focusReview() {
         const active = page.Window.window ? page.Window.window.activeFocusItem : null;
@@ -145,7 +145,8 @@ Kirigami.Page {
     }
 
     // S, E, L, X, F, Enter: the same gates as the buttons; a held key must not repeat a motor move.
-    // Enter is only Load & scan (never a plain scan or load); a dialog that is open takes it first.
+    // Enter presses Scan when Scan is the main button, else Load & scan when switched on (never a
+    // plain load or first load); a focused button and an open dialog take it first.
     function handleTrayKey(event) {
         const keys = [Qt.Key_S, Qt.Key_E, Qt.Key_L, Qt.Key_X, Qt.Key_F, Qt.Key_Return, Qt.Key_Enter];
         const modified = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
@@ -163,7 +164,10 @@ Kirigami.Page {
             const active = page.Window.window ? page.Window.window.activeFocusItem : null;
             if (active && active.autoExclusive !== undefined && typeof active.toggle === "function")
                 return true;  // an AbstractButton (autoExclusive and toggle() are its own)
-            if (bridge.loadAndScanEnabled && bridge.canLoadAndScan) bridge.loadAndScan();
+            if (active && typeof active.increase === "function")
+                return true;  // a slider ignores Enter, which must not become a scan
+            if (bridge.canScan) { if (bridge.keyAllowed("S", repeat, typing)) bridge.scan(); }
+            else if (bridge.loadAndScanEnabled && bridge.canLoadAndScan) bridge.loadAndScan();
         }
         else if (bridge.keyAllowed(letter, repeat, typing)) finishBoxDialog.open();
         return true;
@@ -440,7 +444,7 @@ Kirigami.Page {
                     enabled: bridge.canScan || bridge.canLoadAndScan || bridge.canLoadNext || bridge.canFirstLoad || bridge.canConfirmScanner
                     QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text !== ""
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                    QQC2.ToolTip.text: bridge.canScan ? qsTr("Scan (S)") : bridge.canLoadAndScan ? qsTr("Only when the holder is seated and latched: load it, then scan it (Enter)") : bridge.canLoadNext ? qsTr("Load next holder (L)") : ""
+                    QQC2.ToolTip.text: bridge.canScan ? qsTr("Scan (S or Enter)") : bridge.canLoadAndScan ? qsTr("Only when the holder is seated and latched: load it, then scan it (Enter)") : bridge.canLoadNext ? qsTr("Load next holder (L)") : ""
                     onClicked: page.primaryAction()
                 }
                 QQC2.Button {

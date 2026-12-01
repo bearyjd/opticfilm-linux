@@ -319,19 +319,36 @@ def test_slider_drag_commits_once_on_release_and_undo_restores_start(sheet_windo
 
 
 @pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
-def test_bare_enter_does_not_dispatch_hardware_actions(sheet_window, monkeypatch, key):
-    from unittest.mock import Mock
-
+def test_bare_enter_dispatches_only_scan(sheet_window, monkeypatch, key):
     bridge, root, _store, _warnings = sheet_window
     _wait(bridge, lambda: bridge.canScan)
-    dispatch = Mock()
-    monkeypatch.setattr(bridge._controller, "scan", dispatch)
+    assert not bridge.canLoadAndScan
+    log: list[str] = []
+    for name in ("scan", "load_and_scan", "load_next_holder", "first_load", "eject_holder"):
+        monkeypatch.setattr(bridge._controller, name, lambda name=name: log.append(name))
     root.findChild(QQuickItem, "mainPage").forceActiveFocus()
     QTest.keyClick(root, key)
     QCoreApplication.processEvents()
-    dispatch.assert_not_called()
-    assert QMetaObject.invokeMethod(root.findChild(QObject, "primaryActionButton"), "click")
-    dispatch.assert_called_once_with()
+    assert log == ["scan"]
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_enter_on_a_focused_slider_does_not_scan(sheet_window, monkeypatch, key):
+    """A slider ignores Enter, so the key reaches the page: it must not start the motor."""
+    bridge, root, _store, _warnings = sheet_window
+    log: list[str] = []
+    for name in ("scan", "load_and_scan", "load_next_holder", "first_load", "eject_holder"):
+        monkeypatch.setattr(bridge._controller, name, lambda name=name: log.append(name))
+    bridge.selectAll()
+    _wait(bridge, lambda: len(bridge.selection) == 8 and bridge.canScan)
+    assert not bridge.canLoadAndScan
+    slider = _visual(root, "brightnessSlider")
+    slider.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    QTest.qWait(30)
+    assert slider.hasActiveFocus()
+    QTest.keyClick(root, key)
+    QCoreApplication.processEvents()
+    assert log == []
 
 
 def test_mirror_checked_state_tracks_model_after_click_and_undo(sheet_window):
