@@ -206,7 +206,8 @@ def selection_fields(manifest, selection: Selection) -> dict:
 
 @dataclass(frozen=True)
 class Attach:
-    """One batch that really opened. ``revision`` grows with every attach."""
+    """One batch that really opened. ``revision`` grows with every attach; ``path`` is the
+    absolute folder it resolved to then, whatever link was used to open it."""
 
     revision: int
     path: Path

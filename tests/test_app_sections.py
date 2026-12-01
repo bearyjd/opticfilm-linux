@@ -14,7 +14,9 @@ from opticfilm_linux.batch.model import (
 )
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import BatchError, BatchStore
+from opticfilm_linux.scanner.base import ScannerStatus
 from opticfilm_linux.scanner.fake import FakeScanner
+from opticfilm_linux.scanner.holder_latch import HolderLatch
 
 
 def _new(c, path, **kwargs):
@@ -449,3 +451,40 @@ def test_a_tray_clicked_while_the_new_layout_is_committed_is_dropped(selected_tr
     published = _finish_with_refresh(c, monkeypatch, False)
     assert ("b", 1) not in published
     assert published[-1] == ("b", None)
+
+
+@pytest.mark.parametrize("tray", [1, None], ids=["tray selected", "no tray selected"])
+def test_a_refresh_begun_before_finish_box_publishes_no_old_section(
+    selected_tray, monkeypatch, tray
+):
+    c = selected_tray
+    c._refresher.submit(lambda: None).result(10)  # no refresh from a tick is still running
+    c.select_tray(tray)
+    c._rebuild()
+    read, release = threading.Event(), threading.Event()
+    tokens = c._preview_tokens
+
+    def held(session, manifest):  # called after the manifest read
+        read.set()
+        assert release.wait(20)
+        return tokens(session, manifest)
+
+    c._holder_latch, c._latch_invalidated = HolderLatch.LATCHED, False
+    fault = (ScannerStatus.ERROR, c._begin_latch_operation())
+    monkeypatch.setattr(c, "_poll_status", lambda _session: fault)
+    monkeypatch.setattr(c, "_preview_tokens", held)
+    stale = threading.Thread(target=c._rebuild)
+    stale.start()
+    try:
+        assert read.wait(10)
+        c.finish_box(False)
+        c._command.submit(lambda: None).result(60)
+        committed = c.state()
+    finally:
+        release.set()
+        stale.join(20)
+    assert c.state() is committed  # the old layout is discarded
+    assert c._holder_latch is HolderLatch.UNKNOWN  # but its scanner status is applied
+    monkeypatch.undo()
+    c._rebuild()
+    assert (c.state().section, c.state().layout_commit.section) == ("b", "b")

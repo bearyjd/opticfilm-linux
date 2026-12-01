@@ -191,8 +191,12 @@ is ready, keep loading trays, and review the results as they arrive or all at th
   rotate, brightness, colour, grain and sharpening with "reset to auto".
 - **Accept all**, **Export** (16-bit TIFF, 8-bit PNG or JPEG, with progress and cancel) and an
   explicit **Free disk space** dialog that says what it removes before it does.
-- Nothing is lost on a crash or a closed window, and a second window on the same batch opens it
-  read-only.
+- Nothing is lost on a crash or a closed window. At start the app reopens, for writing, the
+  batch last opened for writing (not in demo mode, `--fake`). **Close batch** (in the toolbar,
+  or its overflow menu when the window is narrow) returns to the start page, to open or create
+  another collection.
+- Only one window writes to a batch. A second window that finds it held stays on the start page
+  and says so; it opens the batch only if you choose **Open read-only**.
 - Optional: a systemd user service keeps the front-panel Eject button working with the app
   closed (on the bare host, no container needed; a distrobox runner is also supported), and the app steps it aside while it uses the scanner; see
   [Eject button without the app](docs/eject-watch-service.md).

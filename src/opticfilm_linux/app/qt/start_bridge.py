@@ -6,7 +6,7 @@ from typing import Any
 
 from PySide6.QtCore import Property, QUrl, Signal, Slot
 
-from opticfilm_linux.app.prefs import batch_subfolder, last_writable
+from opticfilm_linux.app.prefs import batch_subfolder, last_writable, last_writable_record
 from opticfilm_linux.app.qt import form_checks
 from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.selection import SelectionBridge
@@ -51,11 +51,11 @@ class StartBridge(SelectionBridge):
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802
         """Open the batch last opened for writing again; with none remembered, do nothing."""
-        directory = last_writable(self._prefs)
-        if directory is None:
+        record = last_writable_record(self._prefs)
+        if record is None:
             return
         self._pending.clear()
-        self._controller.reopen_batch(directory)
+        self._controller.reopen_batch(*record)
 
     @Slot(bool, str, str, str)
     def checkAutomaticExport(

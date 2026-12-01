@@ -34,6 +34,7 @@ from opticfilm_linux.app.jobs import (
 from opticfilm_linux.app.lifecycle_commands import LifecycleCommands
 from opticfilm_linux.app.load_and_scan import LOAD_READY_TIMEOUT_S, LoadAndScanCommands
 from opticfilm_linux.app.messages import failure_text, scanner_problem_text
+from opticfilm_linux.app.prefs import Prefs
 from opticfilm_linux.app.preview_tokens import PreviewTokens
 from opticfilm_linux.app.recovery_checks import RecoveryChecks
 from opticfilm_linux.app.sandbox import host_terminal_hint
@@ -59,7 +60,13 @@ from opticfilm_linux.batch.model import (
 )
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchLocked, BatchStore
-from opticfilm_linux.scanner.base import BUTTON_STATUSES, HolderControl, Scanner, ScannerStatus
+from opticfilm_linux.scanner.base import (
+    BUTTON_STATUSES,
+    FAULT_STATUSES,
+    HolderControl,
+    Scanner,
+    ScannerStatus,
+)
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 from opticfilm_linux.scanner.select import auto_eject_enabled, next_strip_enabled
 from opticfilm_linux.worker import lower_worker_priority
@@ -113,8 +120,11 @@ class Controller(
         update_exported_metadata_automatically: bool = True,  # JPEGs follow description/date edits
         load_ready_timeout_s: float = LOAD_READY_TIMEOUT_S,
         load_clock: Callable[[], float] = time.monotonic,  # the READY wait's own clock
+        *,
+        reopen_prefs: Callable[[], Prefs] | None = None,
     ) -> None:
         self._factory = scanner_factory
+        self._reopen_prefs = reopen_prefs
         self._watch_poller: StatusPoller | None = None  # the last session's, for the idle check
         self._eject_watch = eject_watch  # the background watcher to step aside; None: no such unit
         self._next_strip = next_strip_enabled() if next_strip is None else next_strip
@@ -147,7 +157,9 @@ class Controller(
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
+        self._section_pending = False  # Finish box is reserved: tray rows select nothing
         self._section_closing = False  # a section is being closed: publish no refresh
+        self._section_revision = 0  # grows with each closed section; older layouts are dropped
         self._selection = Selection()
         self._selection_order = ()
         self._manifest = None  # last manifest a refresh read; selection gestures patch from it
@@ -190,6 +202,7 @@ class Controller(
         self._latch_sequence = 0
         self._latch_applied = 0
         self._latch_loss = None
+        self._unanswered_fault: tuple[ScannerStatus, int] | None = None  # see holder.py
         self._latch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="app-latch")
         self._holder_future: Future | None = None  # that eject or load, while it may not start
         self._holder_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="app-holder")
@@ -402,8 +415,10 @@ class Controller(
                     STATUS_TIMEOUT_S,
                     self._scanner_problem,
                     begin_operation=self._begin_latch_operation,
+                    on_reading=self._note_scanner_reading,
                 )
                 runner = BatchRunner(store, CachedStatusScanner(scanner, poller))
+                store.check_identity()
                 runner.resume()
                 holder = scanner if isinstance(scanner, HolderControl) else None
         except BaseException:
@@ -414,7 +429,7 @@ class Controller(
             self._restore_eject_watch()
             raise
         self._attach_session(
-            _Session(store, runner, poller, holder, scanner, store.snapshot().defaults.auto_export)
+            _Session(store, runner, poller, holder, scanner, store.snapshot().defaults.auto_export),
         )
         if not readonly:
             due = self._auto_pipeline(store).resume()
@@ -593,9 +608,9 @@ class Controller(
     def _rebuild(self) -> None:
         session = self._session
         status, sequence = self._poll_status(session)
-        manifest = session.store.snapshot() if session is not None else None
         with self._lock:
-            selected = self._selected
+            selected, revision = self._selected, self._section_revision  # before the manifest
+        manifest = session.store.snapshot() if session is not None else None
         tokens = self._preview_tokens(session, manifest)
         marker = self._load_scan_marker()  # storage: read outside the lock
         raw_pending = self._raw_pending(session, manifest)
@@ -603,12 +618,12 @@ class Controller(
             session, manifest, raw_pending, self._raw_recoverable
         )
         with self._lock:
-            changed = session is not self._session or selected != self._selected
-            if changed:
-                return  # batch or tray changed while we polled; the next refresh will do
+            if session is not self._session:
+                return  # the batch changed while we polled; the next refresh will do
             self._update_holder_status(session, status, sequence)  # the poller keeps no history
-            if self._section_closing:
-                return  # publish nothing until the section is closed
+            stale = selected != self._selected or revision != self._section_revision
+            if stale or self._section_closing:
+                return  # an old tray or section, or one half closed: publish no layout
             self._prune_selection(manifest)
             self._publish_state(
                 session=session,
@@ -717,7 +732,7 @@ class Controller(
         if session is not None:
             self._sync_holder_latch(session.scanner)
         if (
-            status in (ScannerStatus.INTERRUPTED, ScannerStatus.ERROR, ScannerStatus.NOT_CONNECTED)
+            status in FAULT_STATUSES
             and sequence >= self._latch_applied
             and (self._holder_latch is not HolderLatch.UNKNOWN or not self._latch_invalidated)
         ):

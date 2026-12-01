@@ -4,7 +4,8 @@ import pytest
 
 from controller_helpers import make_controller, wait_until
 from opticfilm_linux.app.state import Attach, LayoutCommit
-from opticfilm_linux.batch.store import BatchStore
+from opticfilm_linux.batch import store as store_module
+from opticfilm_linux.batch.store import BatchLocked, BatchStore
 
 
 @pytest.fixture
@@ -14,9 +15,9 @@ def c(sweep600_dir):
     controller.shutdown()
 
 
-def _stored(directory):
+def _stored(directory, **layout):
     """A batch already on disk, closed again."""
-    BatchStore.create(directory, directory.name).close()
+    BatchStore.create(directory, directory.name, **layout).close()
     return directory
 
 
@@ -133,3 +134,62 @@ def test_a_locked_open_publishes_the_locked_folder(c, tmp_path):
         assert c.state().locked_dir is None
     finally:
         holder.close()
+
+
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+def test_an_attach_records_where_a_folder_link_pointed(c, tmp_path, monkeypatch, relative):
+    a, b = _stored(tmp_path / "A"), _stored(tmp_path / "B")
+    link = tmp_path / "current"
+    link.symlink_to(a, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    c.open_batch(link.relative_to(tmp_path) if relative else link)
+    wait_until(c, lambda: c.state().attached != ())
+    link.unlink()
+    link.symlink_to(b, target_is_directory=True)  # retargeted before the next start
+    assert [x.path for x in c.state().attached] == [a]
+
+
+@pytest.mark.parametrize("at_lock", [False, True], ids=["before-attach", "before-manifest"])
+def test_retargeting_a_link_after_open_keeps_the_lock_and_writes_in_one_batch(
+    c, tmp_path, monkeypatch, at_lock
+):
+    a = _stored(tmp_path / "A", collection="Family")
+    b = _stored(tmp_path / "B", collection="Family")
+    link = tmp_path / "current"
+    link.symlink_to(a, target_is_directory=True)
+    attach = c._attach
+    acquire = store_module._acquire_lock
+
+    def retarget():
+        link.unlink()
+        link.symlink_to(b, target_is_directory=True)
+
+    def retarget_then_attach(store, readonly):
+        retarget()
+        attach(store, readonly)
+
+    def acquire_then_retarget(*args, **kwargs):
+        handle = acquire(*args, **kwargs)
+        retarget()
+        return handle
+
+    if at_lock:
+        monkeypatch.setattr(store_module, "_acquire_lock", acquire_then_retarget)
+    else:
+        monkeypatch.setattr(c, "_attach", retarget_then_attach)
+    c.open_batch(link)
+    _drain(c)
+    wait_until(c, lambda: c.state().attached != ())
+    monkeypatch.setattr(store_module, "_acquire_lock", acquire)
+    c.finish_box(True)
+    _drain(c)
+
+    with BatchStore.open(a, readonly=True) as left, BatchStore.open(b, readonly=True) as right:
+        assert (left.snapshot().box, right.snapshot().box) == (2, 1)
+    with pytest.raises(BatchLocked):
+        BatchStore.open(a).close()
+    BatchStore.open(b).close()
+    assert c._session.store.directory == a
+    assert c.state().batch_dir == a
+    assert c.state().batch_name == "A"
+    assert [entry.path for entry in c.state().attached] == [a]

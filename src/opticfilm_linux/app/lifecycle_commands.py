@@ -11,11 +11,12 @@ from pathlib import Path
 
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
+from opticfilm_linux.app.prefs import remember_writable
 from opticfilm_linux.app.selection import Selection
 from opticfilm_linux.app.state import Banner, LayoutCommit
 from opticfilm_linux.batch.metadata import checked_meta
 from opticfilm_linux.batch.model import BatchDefaults, SlotOrientation
-from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchStore
+from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchIdentity, BatchStore
 from opticfilm_linux.output import Format, JpegSize
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 
@@ -99,8 +100,10 @@ class LifecycleCommands:
             lambda: self._open_directory(directory, readonly), "Could not open the batch"
         )
 
-    def reopen_batch(self, directory: Path) -> None:
+    def reopen_batch(self, directory: Path, identity: BatchIdentity | None = None) -> None:
         """Open the batch last written to again: never create one, never fall back to reading."""
+        if not directory.is_absolute():
+            return
 
         def job() -> None:
             if not (directory / MANIFEST_FILE).is_file():
@@ -110,7 +113,12 @@ class LifecycleCommands:
                 )
                 self._set(_banner=Banner(text))
                 return
-            self._open_directory(directory)
+            if identity is None:
+                raise BatchError(
+                    f"the identity of the last batch, {directory.name}, could not be verified. "
+                    "Open the batch manually."
+                )
+            self._replace_batch(lambda: BatchStore.open(directory, expected_identity=identity))
 
         self._run_lifecycle(job, "Could not open the batch")
 
@@ -150,6 +158,8 @@ class LifecycleCommands:
             self._restore_eject_watch()
             raise
         self._attach(store, readonly)
+        if not readonly and self._reopen_prefs is not None:
+            remember_writable(self._reopen_prefs(), store.directory, store.identity)
         return store
 
     def _detach(self, restore_watch: bool = True) -> None:

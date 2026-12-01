@@ -28,7 +28,6 @@ from opticfilm_linux.app.prefs import (
     remember_export,
     remember_layout,
     remember_theme,
-    remember_writable,
 )
 from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.models import DictListModel, SheetModel
@@ -228,8 +227,6 @@ class Bridge(WorkflowBridge):
         for attach in state.attached:
             if attach.revision > seen:
                 remember_batch(self._prefs, attach.path)
-                if not attach.readonly:
-                    remember_writable(self._prefs, attach.path)
         commit = state.layout_commit
         if commit is not None and commit != self._state.layout_commit and commit.collection:
             remember_layout(

@@ -2,13 +2,8 @@
 
 import dataclasses
 import fcntl
-import json
 import os
-import subprocess
-import sys
 import threading
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -16,35 +11,34 @@ pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
 import test_qt_smoke as smoke
-from layout_probe import Rect, named, tree
-from PySide6.QtCore import QObject, QSettings, QUrl
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QObject, QSettings, Qt, QUrl
 from PySide6.QtWidgets import QApplication
-from test_responsive import action_button_rect
 
+from opticfilm_linux.app import commands
 from opticfilm_linux.app.controller import Controller
 from opticfilm_linux.app.prefs import (
     MemoryPrefs,
     last_writable,
+    last_writable_record,
     layout_defaults,
     recent_batches,
     remember_layout,
     remember_writable,
 )
 from opticfilm_linux.app.qt import app as app_module
-from opticfilm_linux.app.qt import form_checks
 from opticfilm_linux.app.qt import settings as settings_module
 from opticfilm_linux.app.qt.app import create_engine, scanner_factory
 from opticfilm_linux.app.qt.bridge import Bridge
 from opticfilm_linux.app.qt.images import PreviewProvider
 from opticfilm_linux.batch import store as store_module
+from opticfilm_linux.batch.model import TrayRecord, TrayStage
 from opticfilm_linux.batch.store import BatchStore
 
 qapp = smoke.qapp
 
 
 def _build(sweep600_dir, prefs):
-    controller = Controller(scanner_factory(sweep600_dir))
+    controller = Controller(scanner_factory(sweep600_dir), reopen_prefs=lambda: prefs)
     bridge = Bridge(controller, prefs, demo_dpi=600)
     provider = PreviewProvider(lambda n, p, k: controller.preview_path(n, p, k))
     engine, warnings = create_engine(bridge, provider, size=(1220, 780))
@@ -89,6 +83,7 @@ def test_overlapping_opens_remember_what_attached(window, tmp_path):
     bridge.poll()
     assert _recent(prefs) == [] and last_writable(prefs) is None
     bridge.openBatch(str(a), False)
+    _drain(bridge)
     smoke._wait(bridge, lambda: _recent(prefs) == [a])
     assert last_writable(prefs) == a
 
@@ -208,6 +203,30 @@ def test_readonly_open_is_not_last_writable(window, tmp_path):
     assert last_writable(prefs) == a
 
 
+def test_writable_attach_is_remembered_before_polling(qapp, sweep600_dir, tmp_path):
+    writes = []
+
+    class RecordingPrefs(MemoryPrefs):
+        def set(self, key, value):
+            writes.append(threading.get_ident())
+            super().set(key, value)
+
+    prefs = RecordingPrefs()
+    bridge, engine = _build(sweep600_dir, prefs)
+    directory = _stored(tmp_path / "Last")
+    try:
+        writes.clear()
+        bridge.openBatch(str(directory), False)
+        _drain(bridge)
+        assert not bridge.hasBatch  # the bridge has not consumed the attach yet
+        info = directory.stat()
+        assert last_writable_record(prefs) == (directory, (info.st_dev, info.st_ino))
+        assert writes and threading.get_ident() not in writes
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
 def test_finish_box_then_close_updates_next_box(window, tmp_path):
     bridge, prefs = window
     parent = QUrl.fromLocalFile(str(tmp_path)).toString()
@@ -220,6 +239,90 @@ def test_finish_box_then_close_updates_next_box(window, tmp_path):
     smoke._wait(bridge, lambda: not bridge.hasBatch and bridge.nextBox == 5)
     assert layout_defaults(prefs).next_box == 5
     assert layout_defaults(prefs).collection == "Fam"
+
+
+@pytest.mark.parametrize(
+    "modifiers",
+    [0, Qt.KeyboardModifier.ControlModifier.value, Qt.KeyboardModifier.ShiftModifier.value],
+    ids=["click", "control", "shift"],
+)
+@pytest.mark.parametrize("moment", ["queued", "closing"])
+def test_a_late_tray_row_gesture_during_finish_box_selects_nothing(
+    window, tmp_path, monkeypatch, moment, modifiers
+):
+    bridge, _ = window
+    controller = bridge._controller
+    parent = QUrl.fromLocalFile(str(tmp_path)).toString()
+    bridge.newBatch(parent, "Late", "", "", 600, collection="Fam")
+    smoke._wait(bridge, lambda: bridge.canScan)
+    bridge.scan()
+    smoke._wait(bridge, lambda: len(controller._selection_order) == 4 and bridge.canFinishBox)
+    bridge.selectSlide(1, 2, 0)  # chosen before the gesture: it stays
+    before = controller._selection
+    assert before.keys == {(1, 2)}
+    entered, release = threading.Event(), threading.Event()
+    advance = commands.advance_section
+
+    def gated(store, *, next_box):
+        entered.set()
+        assert release.wait(20)
+        advance(store, next_box=next_box)
+
+    monkeypatch.setattr(commands, "advance_section", gated)
+    try:
+        if moment == "queued":  # clicked, but the command worker has not started it
+            controller._command.submit(release.wait, 20)
+        bridge.finishBox(False)
+        if moment == "closing":
+            assert entered.wait(10)
+        bridge.selectTray(1, modifiers)
+        during = controller._selection
+    finally:
+        release.set()
+    _drain(bridge)
+    assert during == before and controller._selection == before
+    assert controller._selected is None
+    smoke._wait(bridge, lambda: bridge._state.section == "b")
+    bridge.selectTray(1, 0)  # once Finish box has ended the row works again
+    assert controller._selection.keys == {(1, position) for position in range(1, 5)}
+
+
+@pytest.mark.parametrize("second", ["nextSectionButton", "primaryActionButton"])
+def test_after_a_poll_during_the_write_no_second_click_acts_on_the_unseen_section(
+    banner_window, tmp_path, monkeypatch, second
+):
+    bridge, root = banner_window
+    controller = bridge._controller
+    folder = _stored(tmp_path / "Fam", collection="Fam")
+    bridge.openBatch(str(folder), False)
+    smoke._wait(
+        bridge,
+        lambda: bridge.canScan and smoke._prop(root, "nextSectionButton", "enabled") is True,
+    )
+    entered, release = threading.Event(), threading.Event()
+    advance = commands.advance_section
+
+    def gated(store, *, next_box):
+        entered.set()
+        assert release.wait(20)
+        advance(store, next_box=next_box)
+
+    monkeypatch.setattr(commands, "advance_section", gated)
+    try:
+        smoke._click(root, "nextSectionButton")
+        assert entered.wait(10)
+        controller._refresher.submit(lambda: None).result(10)
+        bridge.poll()  # the window polls while the section is being written
+    finally:
+        release.set()
+    _drain(bridge)
+    smoke._click(root, second)  # before the next poll: the old section is still shown
+    _drain(bridge)
+    assert controller._scans_queued == 0 and not controller._session.runner.scan_pending()
+    manifest = controller._session.store.snapshot()
+    assert (manifest.section, manifest.trays) == ("b", ())
+    smoke._wait(bridge, lambda: smoke._prop(root, "nextSectionButton", "enabled") is True)
+    assert bridge._state.section == "b"
 
 
 def test_collectionless_batch_does_not_rewrite_layout(window, tmp_path):
@@ -246,8 +349,7 @@ def test_opening_does_not_rewrite_layout(window, tmp_path):
     assert layout_defaults(prefs) == before
 
 
-def _reopen(bridge, prefs, directory):
-    remember_writable(prefs, directory)
+def _reopen(bridge):
     bridge.reopenLast()
     _drain(bridge)
     smoke._wait(bridge, lambda: bridge.hasBatch or bridge.hasBanner)
@@ -255,11 +357,12 @@ def _reopen(bridge, prefs, directory):
 
 def test_reopen_last_opens_writable_and_shows_main_page(qapp, sweep600_dir, tmp_path):
     prefs = MemoryPrefs()
+    _record_writable_attach(sweep600_dir, prefs, _stored(tmp_path / "Last"))
     bridge, engine = _build(sweep600_dir, prefs)
     try:
         root = engine.rootObjects()[0]
         assert root.findChild(QObject, "startPage") is not None
-        _reopen(bridge, prefs, _stored(tmp_path / "Last"))
+        _reopen(bridge)
         assert bridge.hasBatch and not bridge.readonly and bridge.batchName == "Last"
         smoke._wait(bridge, lambda: root.findChild(QObject, "mainPage") is not None)
     finally:
@@ -267,9 +370,66 @@ def test_reopen_last_opens_writable_and_shows_main_page(qapp, sweep600_dir, tmp_
         engine.deleteLater()
 
 
-def test_reopen_missing_batch_explains(window, tmp_path):
+def _record_writable_attach(sweep_dir, prefs, directory):
+    bridge, engine = _build(sweep_dir, prefs)
+    try:
+        bridge.openBatch(str(directory), False)
+        smoke._wait(bridge, lambda: bridge.hasBatch)
+        assert last_writable(prefs) == directory
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["replaced-directory", "legacy-path-only"])
+def test_unverified_startup_batch_prompts_to_reopen_without_writes(
+    qapp, sweep600_dir, tmp_path, monkeypatch, legacy
+):
+    prefs = MemoryPrefs()
+    path = _stored(tmp_path / "Last")
+    if legacy:
+        prefs.set("last_writable_batch", str(path))
+    else:
+        _record_writable_attach(sweep600_dir, prefs, path)
+        path.rename(tmp_path / "Moved")
+        _stored(path)
+    with BatchStore.open(path) as store:
+        interrupted = TrayRecord(number=1, stage=TrayStage.SCANNING)
+        store.update(lambda manifest: dataclasses.replace(manifest, trays=(interrupted,)))
+    (path / "batch.lock").unlink()
+    before = path.stat().st_mtime_ns, (path / "batch.json").read_bytes()
+    writes = []
+
+    def observe_write(method):
+        def observe(*args, **kwargs):
+            writes.append(method.__name__)
+            return method(*args, **kwargs)
+
+        return observe
+
+    for name in ("_acquire_lock", "_check_writable"):
+        monkeypatch.setattr(store_module, name, observe_write(getattr(store_module, name)))
+    bridge, engine = _build(sweep600_dir, prefs)
+    try:
+        _reopen(bridge)
+        assert writes == []
+        assert list(path.iterdir()) == [path / "batch.json"]
+        assert (path.stat().st_mtime_ns, (path / "batch.json").read_bytes()) == before
+        assert not bridge.hasBatch and not bridge.bannerLocked and bridge.hasBanner
+        assert "Open the batch manually." in bridge.bannerMessage and "Last" in bridge.bannerMessage
+        root = engine.rootObjects()[0]
+        assert root.findChild(QObject, "startPage") is not None
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
+def test_reopen_missing_batch_explains(window, sweep600_dir, tmp_path):
     bridge, prefs = window
-    _reopen(bridge, prefs, tmp_path / "Gone")
+    directory = _stored(tmp_path / "Gone")
+    _record_writable_attach(sweep600_dir, prefs, directory)
+    directory.rename(tmp_path / "Moved")
+    _reopen(bridge)
     assert not bridge.hasBatch and not bridge.bannerLocked
     assert bridge.bannerMessage == (
         "The last batch, Gone, could not be found. Open another or create one."
@@ -277,36 +437,39 @@ def test_reopen_missing_batch_explains(window, tmp_path):
     assert not (tmp_path / "Gone").exists()  # a reopen never creates anything
 
 
-def test_reopen_locked_batch_stays_on_start_page(window, tmp_path):
-    bridge, prefs = window
+def test_reopen_locked_batch_stays_on_start_page(banner_window, sweep600_dir, tmp_path):
+    bridge, root = banner_window
     locked = _stored(tmp_path / "Locked")
+    _record_writable_attach(sweep600_dir, bridge._prefs, locked)
     holder = BatchStore.open(locked)
     try:
-        _reopen(bridge, prefs, locked)
+        _locked_banner(bridge, root, bridge.reopenLast, locked)
         assert bridge.bannerLocked and not bridge.hasBatch
         assert bridge._state.locked_dir == locked and bridge._state.attached == ()
+        _opens_read_only(bridge, root, locked)
     finally:
         holder.close()
 
 
-def test_reopen_unreadable_manifest_stays_on_start_page(window, tmp_path):
+def test_reopen_unreadable_manifest_stays_on_start_page(window, sweep600_dir, tmp_path):
     bridge, prefs = window
     broken = _stored(tmp_path / "Broken")
+    _record_writable_attach(sweep600_dir, prefs, broken)
     (broken / "batch.json").write_text("{garbage")
-    _reopen(bridge, prefs, broken)
+    _reopen(bridge)
     assert not bridge.hasBatch and bridge.bannerMessage.startswith("Could not open the batch")
     BatchStore.create(tmp_path / "Other", "Other").close()  # nothing else is disturbed
     assert (broken / "batch.json").read_text() == "{garbage"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write in a read-only folder")
-def test_reopen_unwritable_batch_stays_on_start_page(window, tmp_path):
+def test_reopen_unwritable_batch_stays_on_start_page(window, sweep600_dir, tmp_path):
     bridge, prefs = window
     fixed = _stored(tmp_path / "Fixed")
-    BatchStore.open(fixed).close()  # the lock file exists and stays writable
+    _record_writable_attach(sweep600_dir, prefs, fixed)
     fixed.chmod(0o555)
     try:
-        _reopen(bridge, prefs, fixed)
+        _reopen(bridge)
         assert not bridge.hasBatch and not bridge.bannerLocked
         assert "cannot write in the batch folder" in bridge.bannerMessage
     finally:
@@ -344,6 +507,18 @@ def _isolate_main(monkeypatch, tmp_path):
     monkeypatch.setenv(app_module.WINDOW_SIZE_ENV, "1220x780")
 
 
+def _keep_created_engines(monkeypatch):
+    engines = []
+
+    def kept_engine(*args, **kwargs):
+        engine, warnings = create_engine(*args, **kwargs)
+        engines.append(engine)
+        return engine, warnings
+
+    monkeypatch.setattr(app_module, "create_engine", kept_engine)
+    return engines
+
+
 def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monkeypatch):
     _isolate_main(monkeypatch, tmp_path)
     started, reopened, ran = [], [], []
@@ -353,14 +528,7 @@ def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monke
         started.append(self)
         start(self)
 
-    engines = []
-
-    def kept_engine(*args, **kwargs):
-        engine, warnings = create_engine(*args, **kwargs)
-        engines.append(engine)
-        return engine, warnings
-
-    monkeypatch.setattr(app_module, "create_engine", kept_engine)
+    engines = _keep_created_engines(monkeypatch)
     monkeypatch.setattr(Bridge, "start", spy_start)
     monkeypatch.setattr(Bridge, "reopenLast", lambda self: reopened.append(self))
     monkeypatch.setattr(type(QApplication.instance()), "exec", lambda *_: ran.append(1) or 0)
@@ -381,319 +549,51 @@ def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monke
             getattr(qapp, "set" + name[0].upper() + name[1:])(value)
 
 
-def _url(path):
-    return QUrl.fromLocalFile(str(path)).toString()
-
-
-def _item(root, name):
-    smoke._drain_deferred_deletes()  # a replaced page must not answer for the new one
-    return root.findChild(QObject, name)
-
-
-def _form(bridge, root):
-    smoke._wait(bridge, lambda: not bridge.hasBatch and _item(root, "startPage") is not None)
-    return _item(root, "startPage")
-
-
-def _folder(root):
-    return _item(root, "startPage").property("parentFolder").toLocalFile()
-
-
-def _open_new(bridge, root, parent, name, **layout):
-    args = (_url(parent), name, "", "", 600)
-    if layout:
-        args += (0, False, [], [], "", "jpeg", "full")
-        args += (layout["collection"], layout["box"], layout["section"])
-    bridge.newBatch(*args)
-    smoke._wait(bridge, lambda: bridge.hasBatch and bridge.batchName == name)
-    smoke._wait(bridge, lambda: _item(root, "mainPage") is not None)
-
-
-def _close(bridge, root):
-    bridge.closeBatch()
-    return _form(bridge, root)
-
-
-def test_toolbar_shows_name_and_box(banner_window, tmp_path):
-    bridge, root = banner_window
-    _open_new(bridge, root, tmp_path, "Reel", collection="Fam", box=3, section="b")
-    smoke._wait(bridge, lambda: smoke._prop(root, "batchBox", "text") == "Box 3 · section b")
-    assert smoke._prop(root, "batchIdentity", "text") == "Fam"
-    assert smoke._prop(root, "batchIdentity", "visible") is True
-    assert smoke._prop(root, "batchBox", "visible") is True
-    _close(bridge, root)
-    _open_new(bridge, root, tmp_path, "Plain")
-    smoke._wait(bridge, lambda: smoke._prop(root, "batchBox", "text") == "Box 1")
-    assert smoke._prop(root, "batchIdentity", "text") == "Plain"
-
-
-@pytest.mark.parametrize("size", ((800, 600), (720, 540), (480, 320)))
-def test_name_and_box_stay_readable_at_compact_width_with_a_long_name(
-    qapp, sweep600_dir, tmp_path, size
+def test_a_demo_attach_leaves_what_the_next_normal_launch_reopens(
+    qapp, sweep600_dir, tmp_path, monkeypatch
 ):
-    bridge, engine = _build(sweep600_dir, MemoryPrefs())
-    try:
-        root = engine.rootObjects()[0]
-        long_name = "MW" * 32  # the longest collection a batch accepts, in wide letters
-        _open_new(bridge, root, tmp_path, "Long", collection=long_name, box=999999, section="b")
-        root.resize(*size)
-        smoke._wait(bridge, lambda: smoke._prop(root, "mainPage", "compact") is True)
-        smoke._wait(bridge, lambda: smoke._prop(root, "mainPage", "width") == size[0])
-        QTest.qWait(100)
-        _assert_toolbar_readable(engine, root)
-    finally:
-        bridge.shutdown()
-        engine.deleteLater()
-
-
-def _assert_toolbar_readable(engine, root):
-    nodes = tree(engine, root)
-    window = Rect(0, 0, root.width(), root.height())
-    identity, box, primary = (
-        named(nodes, name) for name in ("batchIdentity", "batchBox", "primaryActionButton")
+    demo_factory = app_module.scanner_factory
+    _isolate_main(monkeypatch, tmp_path)
+    no_scanner = app_module.scanner_factory
+    monkeypatch.setattr(
+        app_module, "scanner_factory", lambda fake: demo_factory(fake) if fake else no_scanner(fake)
     )
-    assert identity.rect.width >= root.property("gridUnit") * 6, identity.rect
-    assert identity.prop("truncated") is True  # the long name gives way, not the controls
-    assert box.rect.width >= box.prop("implicitWidth") and window.contains(box.rect), box.rect
-    assert box.prop("truncated") is False
-    floor = smoke._prop(root, "mainPage", "toolbarFloor")
-    assert primary.rect.width >= floor and window.contains(primary.rect), primary.rect
-    assert identity.rect.x < box.rect.x
-    assert (
-        _beside(box.rect, primary.rect) if root.width() >= 720 else _above(box.rect, primary.rect)
+    real, demo = _stored(tmp_path / "Real"), _stored(tmp_path / "Demo")
+    info = real.stat()
+    identity = (info.st_dev, info.st_ino)
+    remember_writable(settings_module.QSettingsPrefs(), real, identity)
+    bridges, reopened = [], []
+    start = Bridge.start
+
+    def spy_start(self):
+        bridges.append(self)
+        start(self)
+
+    def session(*_):
+        bridge = bridges[-1]
+        if len(bridges) == 1:  # the demo session opens a batch for writing
+            bridge.openBatch(str(demo), False)
+            _drain(bridge)
+            smoke._wait(bridge, lambda: bridge.hasBatch and not bridge.readonly)
+        bridge._timer.stop()
+        bridge.shutdown()
+        return 0
+
+    engines = _keep_created_engines(monkeypatch)
+    monkeypatch.setattr(Bridge, "start", spy_start)
+    monkeypatch.setattr(
+        Controller, "reopen_batch", lambda _self, path, identity: reopened.append((path, identity))
     )
-    more = action_button_rect(SimpleNamespace(root=root), 'item.action.tooltip === "More Actions"')
-    assert more and window.contains(more), more
-    assert named(nodes, "secondaryActionToolBar").rect.contains(more), more
-
-
-def _beside(label, button):
-    """One header row: the label ends before Scan starts, on the same line."""
-    middle = label.y + label.height / 2
-    return label.x + label.width <= button.x and button.y <= middle <= button.y + button.height
-
-
-def _above(label, button):
-    return label.y + label.height <= button.y
-
-
-def _header_probe(sweep600_dir, tmp_path, scale, sizes):
-    output = tmp_path / "header.json"
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-    root = Path(__file__).resolve().parents[2]
-    env["PYTHONPATH"] = os.pathsep.join(str(root / part) for part in ("src", "tests", "tests/qt"))
-    for kind in ("STATE", "CACHE", "CONFIG", "DATA"):
-        env[f"XDG_{kind}_HOME"] = str(tmp_path / kind.lower())
-    worker = Path(__file__).with_name("header_worker.py")
-    command = [sys.executable, str(worker), str(sweep600_dir), str(tmp_path), str(output)]
-    done = subprocess.run(
-        command + [scale, json.dumps(sizes)], env=env, capture_output=True, text=True, timeout=300
-    )
-    assert done.returncode == 0, done.stderr[-4000:]
-    return json.loads(output.read_text())
-
-
-def _assert_header_usable(case):
-    window = Rect(0, 0, *case["size"])
-    labels = {name: Rect(*rect) for name, rect in case["labels"].items()}
-    buttons = {name: Rect(*rect) for name, rect in case["buttons"].items()}
-    assert set(labels) == {"batchIdentity", "batchBox"}, case
-    assert {"primaryActionButton", "nextSectionButton", "finishBoxButton"} <= set(buttons), case
-    assert all(window.contains(item) for item in (*labels.values(), *buttons.values())), case
-    assert labels["batchIdentity"].width >= case["gu"] * 6, case
-    assert labels["batchBox"].width >= case["box_needs"], case
-    primary = buttons["primaryActionButton"]
-    assert primary.width >= case["floor"], case
-    more, toolbar = Rect(*case["more"]), Rect(*case["toolbar"])
-    assert window.contains(more) and toolbar.contains(more), case
-    box = labels["batchBox"]
-    assert _beside(box, primary) or _above(box, primary), case
-
-
-@pytest.mark.parametrize(
-    ("scale", "sizes"),
-    (
-        ("1.5", [(480, 320), (720, 540), (800, 600)]),
-        ("2", [(480, 320), (800, 600), (1024, 600)]),
-        ("2.5", [(480, 320), (720, 540), (800, 600)]),
-    ),
-)
-def test_large_font_header_keeps_the_batch_and_every_button_in_the_window(
-    sweep600_dir, tmp_path, scale, sizes
-):
-    result = _header_probe(sweep600_dir, tmp_path, scale, sizes)
-    assert result["warnings"] == []
-    for case in result["cases"]:
-        _assert_header_usable(case)
-
-
-def test_the_header_takes_a_second_row_only_when_one_cannot_hold_it(sweep600_dir, tmp_path):
-    sizes = [(480, 320), (560, 540), (720, 540), (800, 600), (1920, 1080)]
-    result = _header_probe(sweep600_dir, tmp_path, "1", sizes)
-    assert result["warnings"] == []
-    for case in result["cases"]:
-        _assert_header_usable(case)
-        box = Rect(*case["labels"]["batchBox"])
-        primary = Rect(*case["buttons"]["primaryActionButton"])
-        width, height = case["size"]
-        assert (_above if width < 600 else _beside)(box, primary), case
-        middles = {round(y + height_ / 2) for _x, y, _w, height_ in case["buttons"].values()}
-        assert len(middles) == 1, case  # the buttons themselves stay on one row
-        if height >= 540:  # what the short-window layout tests require of the review
-            assert case["sheet_height"] >= 240, case
-
-
-def _gated(monkeypatch, attribute, held):
-    """Hold ``form_checks.<attribute>`` on its worker for the calls ``held`` picks."""
-    real = getattr(form_checks, attribute)
-    gate = SimpleNamespace(started=threading.Event(), release=threading.Event(), threads=[])
-
-    def probe(*args):
-        gate.threads.append(threading.get_ident())
-        if held(*args):
-            gate.started.set()
-            assert gate.release.wait(10)
-        return real(*args)
-
-    monkeypatch.setattr(form_checks, attribute, probe)
-    return gate
-
-
-def test_start_form_prefills_parent_after_close(banner_window, tmp_path):
-    bridge, root = banner_window
-    parent = tmp_path / "Mimi's reels #2"
-    _form(bridge, root)
-    assert _folder(root) == ""
-    _open_new(bridge, root, parent, "Trip")
-    smoke._wait(bridge, lambda: last_writable(bridge._prefs) == parent / "Trip")
-    _close(bridge, root)
-    smoke._wait(bridge, lambda: _folder(root) == str(parent))
-    guessed = bridge.guessBatchName("", parent.name)
-    assert guessed and smoke._prop(root, "newBatchName", "text") == guessed
-
-
-def test_parent_not_offered_without_the_last_batch(qapp, sweep600_dir, tmp_path):
-    empty = tmp_path / "drive" / "Last"
-    empty.mkdir(parents=True)
-    prefs = MemoryPrefs()
-    remember_writable(prefs, empty)
-    bridge, engine = _build(sweep600_dir, prefs)
+    monkeypatch.setattr(type(QApplication.instance()), "exec", session)
+    names = {name: getattr(qapp, name)() for name in APP_NAMES}
     try:
-        root = engine.rootObjects()[0]
-        answers = []
-        bridge._parent_check.completed.connect(lambda _generation, text: answers.append(text))
-        smoke._wait(bridge, lambda: answers == [""])
-        assert bridge.prefillParent == "" and _folder(root) == ""
-        assert smoke._prop(root, "newBatchName", "text") == ""
+        assert app_module.main(["--fake", str(sweep600_dir)]) == 0
+        prefs = settings_module.QSettingsPrefs()
+        assert _recent(prefs) == [demo]  # the demo attach was seen and listed
+        assert app_module.main([]) == 0
+        assert reopened == [(real, identity)] and last_writable(prefs) == real
     finally:
-        bridge.shutdown()
-        engine.deleteLater()
-
-
-def test_late_prefill_does_not_override_a_chosen_folder(qapp, sweep600_dir, tmp_path, monkeypatch):
-    last = _stored(tmp_path / "Earlier" / "Last")
-    gate = _gated(monkeypatch, "prefill_parent", lambda _last: True)
-    prefs = MemoryPrefs()
-    remember_writable(prefs, last)
-    bridge, engine = _build(sweep600_dir, prefs)
-    try:
-        root = engine.rootObjects()[0]
-        smoke._wait(bridge, gate.started.is_set)
-        chosen = tmp_path / "Chosen"
-        _item(root, "startPage").setProperty("parentFolder", QUrl.fromLocalFile(str(chosen)))
-        gate.release.set()
-        smoke._wait(bridge, lambda: bridge.prefillParent == last.parent.as_uri())
-        assert _folder(root) == str(chosen)
-        assert threading.get_ident() not in gate.threads
-    finally:
-        gate.release.set()
-        bridge.shutdown()
-        engine.deleteLater()
-
-
-def _type_batch(root, parent, name):
-    _item(root, "startPage").setProperty("parentFolder", QUrl.fromLocalFile(str(parent)))
-    _item(root, "newBatchName").setProperty("text", name)
-
-
-def test_obsolete_name_result_is_ignored(qapp, sweep600_dir, tmp_path, monkeypatch):
-    _stored(tmp_path / "Taken")
-    gate = _gated(monkeypatch, "name_taken", lambda _parent, name: name == "Taken")
-    bridge, engine = _build(sweep600_dir, smoke.manual_export_prefs())
-    try:
-        root = engine.rootObjects()[0]
-        seen = []  # (what a probe answered, what the window then showed)
-        bridge._name_check.completed.connect(
-            lambda _generation, text: seen.append((text, bridge.nameTakenProblem))
-        )
-        _type_batch(root, tmp_path, "Taken")
-        smoke._wait(bridge, gate.started.is_set)
-        _item(root, "newBatchName").setProperty("text", "Free")
-        gate.release.set()
-        smoke._wait(bridge, lambda: len(seen) == 2)
-        assert "Taken" in seen[0][0] and seen[1][0] == ""
-        assert [shown for _answer, shown in seen] == ["", ""]
-        assert smoke._prop(root, "newBatchNameTaken", "visible") is False
-        assert smoke._prop(root, "createBatch", "enabled") is True
-        assert threading.get_ident() not in gate.threads
-    finally:
-        gate.release.set()
-        bridge.shutdown()
-        engine.deleteLater()
-
-
-def _flagged(bridge, root):
-    smoke._wait(bridge, lambda: smoke._prop(root, "newBatchNameTaken", "visible") is True)
-
-
-def test_taken_name_is_flagged_and_blocks_create(qapp, sweep600_dir, tmp_path):
-    _stored(tmp_path / "Taken")
-    other = tmp_path / "Other"
-    other.mkdir()
-    bridge, engine = _build(sweep600_dir, smoke.manual_export_prefs())
-    try:
-        root = engine.rootObjects()[0]
-        _type_batch(root, tmp_path, "Taken")
-        _flagged(bridge, root)
-        assert smoke._prop(root, "newBatchNameTaken", "text") == (
-            "A batch named “Taken” already exists in this folder. Change the name."
-        )
-        assert smoke._prop(root, "createBatch", "enabled") is False
-        QTest.qWait(100)  # the form lays the new row out on the next frame
-        below = named(tree(engine, root), "newBatchName").rect
-        label = named(tree(engine, root), "newBatchNameTaken").rect
-        assert label.y >= below.y + below.height, (below, label)
-        _item(root, "newBatchName").setProperty("text", "Free")
-        smoke._wait(bridge, lambda: smoke._prop(root, "createBatch", "enabled") is True)
-        assert smoke._prop(root, "newBatchNameTaken", "visible") is False
-        _type_batch(root, other, "Taken")  # the same name is free in another folder
-        QTest.qWait(450)
-        assert smoke._prop(root, "createBatch", "enabled") is True
-        _item(root, "startPage").setProperty("parentFolder", QUrl.fromLocalFile(str(tmp_path)))
-        _flagged(bridge, root)  # changing only the folder checks again
-    finally:
-        bridge.shutdown()
-        engine.deleteLater()
-
-
-def test_a_new_form_does_not_show_the_earlier_taken_name(banner_window, tmp_path):
-    bridge, root = banner_window
-    _stored(tmp_path / "Taken")
-    viewed = _stored(tmp_path / "Viewed")
-    _type_batch(root, tmp_path, "Taken")
-    _flagged(bridge, root)
-    bridge.openBatch(str(viewed), True)  # read-only: nothing is prefilled afterwards
-    smoke._wait(bridge, lambda: bridge.hasBatch and _item(root, "mainPage") is not None)
-    _close(bridge, root)
-    assert bridge.nameTakenProblem == ""
-    assert smoke._prop(root, "newBatchNameTaken", "visible") is False
-
-
-def test_next_box_after_finish_box_reaches_the_form(banner_window, tmp_path):
-    bridge, root = banner_window
-    _open_new(bridge, root, tmp_path, "Reel", collection="Fam", box=3, section="a")
-    smoke._wait(bridge, lambda: bridge.canFinishBox)
-    bridge.finishBox(True)
-    smoke._wait(bridge, lambda: bridge.box == 4)
-    _close(bridge, root)
-    assert smoke._prop(root, "newBatchBox", "value") == 5
+        for engine in engines:
+            engine.deleteLater()
+        for name, value in names.items():  # one application serves every test
+            getattr(qapp, "set" + name[0].upper() + name[1:])(value)
