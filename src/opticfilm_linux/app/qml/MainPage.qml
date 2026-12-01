@@ -65,6 +65,21 @@ Kirigami.Page {
         }
         return total + Math.max(0, shown - 1) * grid.columnSpacing;
     }
+    // The width the other columns of a header grid take from its first item at their narrowest,
+    // gaps included. It never reads the first column, so that item's own minimum may use it.
+    function besideFirst(grid, columns) {
+        const widest = [];
+        let place = 0;
+        for (let i = 0; i < grid.children.length; i++) {
+            const item = grid.children[i];
+            if (!item.visible)
+                continue;
+            const column = place++ % columns;
+            if (column > 0)
+                widest[column] = Math.max(widest[column] || 0, item.Layout.minimumWidth);
+        }
+        return widest.reduce((total, width) => total + width + grid.columnSpacing, 0);
+    }
 
     readonly property string shortcutText: qsTr("Ctrl+A select all · Shift+click range · Space accept toggle · A accept · R reject · N needs look · [ ] rotate · M mirror · Ctrl+Z undo (outside text fields) · S scan · E eject · L load next holder · X export · F finish box · Enter load & scan (when switched on)")
 
@@ -276,8 +291,10 @@ Kirigami.Page {
     }
 
     header: QQC2.ToolBar {
-        // The batch and box sit beside Scan. Where one line cannot hold them and the buttons at
-        // their narrowest, they go above; a group too wide even for its own line wraps.
+        // The batch and box sit beside Scan. Where one line cannot hold them, the primary button
+        // at its full width and the rest at their narrowest, they go above; a group too wide even
+        // for its own line wraps. The primary button names motor actions: it is cut only when
+        // its own line cannot hold it, and the batch name grows only into what is left over.
         GridLayout {
             id: headerGrid
             anchors.fill: parent
@@ -304,7 +321,9 @@ Kirigami.Page {
                     color: Theme.text
                     Layout.fillWidth: true
                     Layout.minimumWidth: Theme.gu * 6
-                    Layout.maximumWidth: Math.max(implicitWidth, Theme.gu * 6)
+                    Layout.preferredWidth: Theme.gu * 6
+                    // Rounded up: a layout that rounds a fraction down would elide the whole name.
+                    Layout.maximumWidth: Math.max(Math.ceil(implicitWidth), Theme.gu * 6)
                 }
                 QQC2.Label {
                     objectName: "batchBox"
@@ -318,7 +337,7 @@ Kirigami.Page {
                 id: buttonGrid
                 columnSpacing: Theme.spacingSmall
                 rowSpacing: Theme.spacingSmall / 2
-                columns: page.narrowest(buttonGrid) <= headerGrid.width ? children.length : 3
+                columns: page.toolbarFloor + page.besideFirst(buttonGrid, children.length) <= headerGrid.width ? children.length : 3
 
                 PillButton {
                     objectName: "primaryActionButton"
@@ -326,8 +345,8 @@ Kirigami.Page {
                     icon.name: "scanner"
                     highlighted: true
                     Layout.fillWidth: true
-                    Layout.maximumWidth: implicitWidth
-                    Layout.minimumWidth: page.toolbarFloor
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: Math.max(page.toolbarFloor, Math.min(Math.ceil(implicitWidth), headerGrid.width - page.besideFirst(buttonGrid, buttonGrid.columns)))
                     enabled: bridge.canScan || bridge.canLoadAndScan || bridge.canLoadNext || bridge.canFirstLoad || bridge.canConfirmScanner
                     QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text !== ""
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay

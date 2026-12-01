@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
 from layout_fixture import create_layout, pump
 from layout_probe import named, tree
+from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 from test_responsive import action_button_rect, collapse_status, evaluate
 
@@ -22,6 +23,17 @@ BUTTONS = (
     "finishBoxButton",
     "trayDrawerToggle",
     "inspectorDrawerToggle",
+)
+# Every text the primary button can carry; several of them name a motor action.
+PRIMARY_LABELS = (
+    "Scan",
+    "Holder latched – Load & scan",
+    "Load next holder",
+    "First load…",
+    "Restart scanner…",
+    "Loading the holder…",
+    "Waiting for the scanner…",
+    "Scanning…",
 )
 
 
@@ -50,6 +62,38 @@ def probe(fixture, size):
     return case
 
 
+def probe_labels(fixture, size):
+    """The primary button and what shares its line, for each text it can carry.
+
+    Setting the text drops its binding, so this runs after every other measurement."""
+    fixture.apply(size=size)
+    pump(250)
+    button = fixture.root.findChild(QObject, "primaryActionButton")
+    inset = evaluate(fixture, "mainPage", "headerInset")
+    cases = []
+    for label in PRIMARY_LABELS:
+        button.setProperty("text", label)
+        pump(100)
+        nodes = tree(fixture.engine, fixture.root)
+        primary = named(nodes, "primaryActionButton")
+        others = [n for n in nodes if n.name in BUTTONS[1:] + ("secondaryActionToolBar",)]
+        top, bottom = primary.rect.y, primary.rect.y + primary.rect.height
+        cases.append(
+            {
+                "size": [fixture.root.width(), fixture.root.height()],
+                "label": label,
+                "floor": evaluate(fixture, "mainPage", "toolbarFloor"),
+                "row_end": fixture.root.width() - inset,
+                "natural": primary.prop("implicitWidth"),
+                "primary": _rect(primary.rect),
+                "beside": [
+                    _rect(n.rect) for n in others if top <= n.rect.y + n.rect.height / 2 <= bottom
+                ],
+            }
+        )
+    return cases
+
+
 def main():
     sweep, directory, output, scale, sizes = sys.argv[1:6]
     app = QApplication(["header"])
@@ -60,7 +104,9 @@ def main():
         state = replace(plain.main, collection="Family slides", box=999999, section="b")
         fixture = replace(plain, main=state)
         cases = [probe(fixture, tuple(size)) for size in json.loads(sizes)]
-        Path(output).write_text(json.dumps({"cases": cases, "warnings": fixture.warnings}))
+        labelled = [case for size in json.loads(sizes) for case in probe_labels(fixture, size)]
+        result = {"cases": cases, "labelled": labelled, "warnings": fixture.warnings}
+        Path(output).write_text(json.dumps(result))
 
 
 if __name__ == "__main__":

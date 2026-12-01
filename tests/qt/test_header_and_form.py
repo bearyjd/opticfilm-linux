@@ -15,6 +15,7 @@ pytest.importorskip("PySide6")
 
 import test_qt_smoke as smoke
 import test_start_ready as ready
+from header_worker import PRIMARY_LABELS
 from layout_probe import Rect, named, tree
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtTest import QTest
@@ -140,6 +141,17 @@ def _header_probe(sweep600_dir, tmp_path, scale, sizes):
     return json.loads(output.read_text())
 
 
+def _assert_primary_gets_what_it_can(case):
+    """Its full width, or else everything its line has once the others are at their narrowest."""
+    primary = Rect(*case["primary"])
+    assert Rect(0, 0, *case["size"]).contains(primary), case
+    if primary.width >= case["natural"]:
+        return
+    beside = [Rect(*rect) for rect in case["beside"]]
+    assert beside and all(rect.width <= case["floor"] + 2 for rect in beside), case
+    assert max(rect.x + rect.width for rect in beside) >= case["row_end"] - 1, case
+
+
 def _assert_header_usable(case):
     window = Rect(0, 0, *case["size"])
     labels = {name: Rect(*rect) for name, rect in case["labels"].items()}
@@ -172,6 +184,9 @@ def test_large_font_header_keeps_the_batch_and_every_button_in_the_window(
     assert result["warnings"] == []
     for case in result["cases"]:
         _assert_header_usable(case)
+    assert len(result["labelled"]) == len(sizes) * len(PRIMARY_LABELS)
+    for case in result["labelled"]:
+        _assert_primary_gets_what_it_can(case)
 
 
 def test_the_header_takes_a_second_row_only_when_one_cannot_hold_it(sweep600_dir, tmp_path):
@@ -188,6 +203,81 @@ def test_the_header_takes_a_second_row_only_when_one_cannot_hold_it(sweep600_dir
         assert len(middles) == 1, case  # the buttons themselves stay on one row
         if height >= 540:  # what the short-window layout tests require of the review
             assert case["sheet_height"] >= 240, case
+
+
+LONG_COLLECTION = "Grandpa Joe's Kodachrome reels 1968-1975"
+
+
+@pytest.fixture
+def long_batch(qapp, sweep600_dir, tmp_path):
+    bridge, engine = _build(sweep600_dir, MemoryPrefs())
+    root = engine.rootObjects()[0]
+    _open_new(bridge, root, tmp_path, "Long", collection=LONG_COLLECTION, box=3, section="b")
+    yield bridge, engine, root
+    bridge.shutdown()
+    engine.deleteLater()
+
+
+def _resize(bridge, root, size):
+    root.resize(*size)
+    smoke._wait(bridge, lambda: smoke._prop(root, "mainPage", "width") == size[0])
+
+
+def _labelled_header(engine, root, label):
+    """The header's nodes once the primary button carries ``label``."""
+    _item(root, "primaryActionButton").setProperty("text", label)
+    QTest.qWait(100)
+    return {node.name: node for node in tree(engine, root) if node.name}
+
+
+@pytest.mark.parametrize("size", ((600, 540), (720, 540), (800, 600)))
+def test_the_batch_name_never_clips_the_primary_button(long_batch, size):
+    bridge, engine, root = long_batch
+    _resize(bridge, root, size)
+    window = Rect(0, 0, *size)
+    floor = root.property("gridUnit") * 6
+    for label in PRIMARY_LABELS:
+        nodes = _labelled_header(engine, root, label)
+        identity, primary = nodes["batchIdentity"], nodes["primaryActionButton"]
+        natural = primary.prop("implicitWidth")
+        seen = (label, primary.rect, natural, identity.rect)
+        assert identity.rect.width >= floor and window.contains(identity.rect), seen
+        assert primary.rect.width >= natural, seen
+        assert window.contains(primary.rect), seen
+
+
+def test_a_primary_button_too_wide_for_its_row_gets_all_that_is_left(long_batch):
+    bridge, engine, root = long_batch
+    _resize(bridge, root, (480, 320))
+    nodes = _labelled_header(engine, root, "Holder latched – Load & scan")
+    primary = nodes["primaryActionButton"]
+    assert primary.rect.width < primary.prop("implicitWidth")  # the premise: it cannot fit
+    others = [
+        nodes[name].rect
+        for name in (
+            "nextSectionButton",
+            "finishBoxButton",
+            "trayDrawerToggle",
+            "inspectorDrawerToggle",
+            "secondaryActionToolBar",
+        )
+    ]
+    toolbar_floor = smoke._prop(root, "mainPage", "toolbarFloor")
+    assert all(rect.width <= toolbar_floor + 1 for rect in others), others
+    inset = smoke._prop(root, "mainPage", "headerInset")
+    assert primary.rect.x <= inset + 1 and others[-1].x + others[-1].width >= 480 - inset - 1
+    assert all(Rect(0, 0, 480, 320).contains(rect) for rect in (primary.rect, *others)), others
+
+
+def test_the_batch_name_grows_into_the_width_the_buttons_leave(long_batch):
+    bridge, engine, root = long_batch
+    _resize(bridge, root, (1920, 1080))
+    nodes = _labelled_header(engine, root, "Holder latched – Load & scan")
+    identity, primary = nodes["batchIdentity"], nodes["primaryActionButton"]
+    assert identity.prop("truncated") is False, identity
+    assert identity.rect.width >= identity.prop("implicitWidth"), identity
+    assert primary.rect.width >= primary.prop("implicitWidth"), primary
+    assert identity.rect.x < primary.rect.x  # one row: the name is beside the button
 
 
 def _gated(monkeypatch, attribute, held):
