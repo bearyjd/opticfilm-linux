@@ -10,6 +10,7 @@ as it is and the owner is told to wait.
 import logging
 from collections.abc import Callable
 from concurrent.futures import Future
+from typing import Any
 
 from opticfilm_linux.app.messages import (
     EJECT_DID_NOT_RUN,
@@ -23,6 +24,7 @@ from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import BatchError
 from opticfilm_linux.scanner import holder_latch, interrupted
 from opticfilm_linux.scanner.base import (
+    BUTTON_STATUSES,
     FAULT_STATUSES,
     HolderControl,
     ScanError,
@@ -90,7 +92,7 @@ class HolderCommands:
             with self._lock:
                 sequence = self._next_latch_sequence()
             try:
-                move(session.holder)
+                self._run_command(move, session.holder)
                 outcome = getattr(session.holder, "eject_outcome", None)
                 latch = (
                     holder_latch.after_load(True)
@@ -176,19 +178,45 @@ class HolderCommands:
         return False
 
     def _status_refusal(self) -> str | None:
-        """Why the scanner's latest answer forbids a movement; called under the lock, because the
-        buttons shown can be older than that answer. Only a fault refuses: BUSY can be left over
-        from our own last movement (the driver's lock keeps two apart), UNKNOWN observed none."""
+        """Why the scanner's answers forbid a movement; called under the lock, because the
+        buttons shown can be older than they are. Only a fault refuses, current or not yet
+        followed by READY or NOT_READY: BUSY can be left over from our own last movement (the
+        driver's lock keeps two apart) and UNKNOWN observed nothing, so neither clears one."""
         session = self._session
         poller = session.poller if session is not None else None
         if poller is None:
             return None
         status = poller.peek()
         if status not in FAULT_STATUSES:
-            return None
+            if self._unanswered_fault is None:
+                return None
+            status = self._unanswered_fault[0]
         if status is ScannerStatus.INTERRUPTED:
             return SCANNER_INTERRUPTED
         return STATUS_REFUSED.format(scanner_text(status))
+
+    def _note_scanner_reading(self, status: ScannerStatus, sequence: int) -> None:
+        """Keep a fault until a READY or NOT_READY asked after it. Kept across a reopen: it is
+        about the scanner, not the batch."""
+        with self._lock:
+            fault = self._unanswered_fault
+            if status in FAULT_STATUSES:
+                self._unanswered_fault = (status, max(sequence, fault[1] if fault else 0))
+            elif status in BUTTON_STATUSES and fault is not None and sequence > fault[1]:
+                self._unanswered_fault = None
+
+    def _run_command(self, command: Callable[..., Any], *args: object) -> Any:
+        """Run a scanner command: one that failed or was cut off is a fault, even if no poll
+        reads it."""
+        try:
+            return command(*args)
+        except BaseException as exc:
+            never_ran = isinstance(exc, (ScannerInUse, ScannerRefused))
+            cut_off = isinstance(exc, ScannerInterrupted)
+            if cut_off or not never_ran:
+                status = ScannerStatus.INTERRUPTED if cut_off else ScannerStatus.ERROR
+                self._note_scanner_reading(status, self._begin_latch_operation())
+            raise
 
     def confirm_scanner_reset(self) -> None:
         """The owner says the scanner was power-cycled and reloaded. Never talks to the scanner;

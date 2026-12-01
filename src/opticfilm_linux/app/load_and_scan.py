@@ -199,7 +199,7 @@ class LoadAndScanCommands:
         with self._lock:
             sequence = self._next_latch_sequence()
         try:
-            session.holder.load_next_strip()
+            self._run_command(session.holder.load_next_strip)
         except ScannerInUse as exc:
             self._load_scan_failed(ANOTHER_PROGRAM, f"ScannerInUse: {exc}", forget=False)
         except ScannerRefused as exc:  # refused before the driver started: nothing moved

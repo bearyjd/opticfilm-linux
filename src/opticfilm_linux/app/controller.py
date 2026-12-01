@@ -198,6 +198,7 @@ class Controller(
         self._latch_sequence = 0
         self._latch_applied = 0
         self._latch_loss = None
+        self._unanswered_fault: tuple[ScannerStatus, int] | None = None  # see holder.py
         self._latch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="app-latch")
         self._holder_future: Future | None = None  # that eject or load, while it may not start
         self._holder_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="app-holder")
@@ -411,6 +412,7 @@ class Controller(
                     STATUS_TIMEOUT_S,
                     self._scanner_problem,
                     begin_operation=self._begin_latch_operation,
+                    on_reading=self._note_scanner_reading,
                 )
                 runner = BatchRunner(store, CachedStatusScanner(scanner, poller))
                 runner.resume()
