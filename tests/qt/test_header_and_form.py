@@ -296,8 +296,35 @@ def _gated(monkeypatch, attribute, held):
     return gate
 
 
-def test_start_form_prefills_parent_after_close(banner_window, tmp_path):
-    bridge, root = banner_window
+@pytest.fixture
+def real_window(qapp, sweep600_dir):
+    """Not demo mode, so the form offers the last batch's folder; the scanner stays fake."""
+    bridge, engine = _build(sweep600_dir, MemoryPrefs(), demo_dpi=None)
+    yield bridge, engine.rootObjects()[0]
+    bridge.shutdown()
+    engine.deleteLater()
+
+
+def test_demo_mode_offers_no_real_folder(qapp, sweep600_dir, tmp_path):
+    prefs = MemoryPrefs()
+    remember_writable(prefs, _stored(tmp_path / "Real" / "Last"))
+    bridge, engine = _build(sweep600_dir, prefs)
+    try:
+        root = engine.rootObjects()[0]
+        answers = []
+        bridge._parent_check.completed.connect(lambda _generation, text: answers.append(text))
+        smoke._wait(bridge, lambda: len(answers) == 1)
+        assert answers == [""]
+        assert bridge.prefillParent == "" and _folder(root) == ""
+        assert smoke._prop(root, "newBatchName", "text") == ""
+        assert smoke._prop(root, "createBatch", "enabled") is False
+    finally:
+        bridge.shutdown()
+        engine.deleteLater()
+
+
+def test_start_form_prefills_parent_after_close(real_window, tmp_path):
+    bridge, root = real_window
     parent = tmp_path / "Mimi's reels #2"
     _form(bridge, root)
     assert _folder(root) == ""
@@ -314,7 +341,7 @@ def test_parent_not_offered_without_the_last_batch(qapp, sweep600_dir, tmp_path)
     empty.mkdir(parents=True)
     prefs = MemoryPrefs()
     remember_writable(prefs, empty)
-    bridge, engine = _build(sweep600_dir, prefs)
+    bridge, engine = _build(sweep600_dir, prefs, demo_dpi=None)
     try:
         root = engine.rootObjects()[0]
         answers = []
@@ -332,7 +359,7 @@ def test_late_prefill_does_not_override_a_chosen_folder(qapp, sweep600_dir, tmp_
     gate = _gated(monkeypatch, "prefill_parent", lambda _last: True)
     prefs = MemoryPrefs()
     remember_writable(prefs, last)
-    bridge, engine = _build(sweep600_dir, prefs)
+    bridge, engine = _build(sweep600_dir, prefs, demo_dpi=None)
     try:
         root = engine.rootObjects()[0]
         smoke._wait(bridge, gate.started.is_set)

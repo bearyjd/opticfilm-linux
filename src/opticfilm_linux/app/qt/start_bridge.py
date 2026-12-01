@@ -17,7 +17,7 @@ from opticfilm_linux.batch.slots import slot_orientations
 
 
 class StartBridge(SelectionBridge):
-    """Mixin base of Bridge: needs its _controller, _destination, _pending and _prefs."""
+    """Mixin base of Bridge: needs its _controller, _demo_dpi, _destination, _pending and _prefs."""
 
     prefillParentChanged = Signal()  # noqa: N815
     nameTakenProblemChanged = Signal()  # noqa: N815
@@ -40,8 +40,10 @@ class StartBridge(SelectionBridge):
 
     @Slot()
     def requestParentPrefill(self) -> None:  # noqa: N802
-        """Ask where a new batch could go; the answer arrives in ``prefillParent``."""
-        self._parent_check.request(last_writable(self._prefs))
+        """Ask where a new batch could go; the answer arrives in ``prefillParent``.
+
+        Demo mode offers nothing: its fake scans must not land beside real batches."""
+        self._parent_check.request(None if self._demo_dpi else last_writable(self._prefs))
 
     @Slot(str, str)
     def checkBatchName(self, parent_url: str, name: str) -> None:  # noqa: N802
