@@ -128,8 +128,10 @@ class Bridge(WorkflowBridge):
         parent=None,
         load_command_text: str | None = None,
         load_runner_note: str = "",
+        remember_reopen: bool = True,  # False in demo mode: it shares the real preferences
     ) -> None:
         super().__init__(parent)
+        self._remember_reopen = remember_reopen
         self._controller = controller
         self._load_command = load_command_text or load_command(None)
         self._load_runner_note = load_runner_note
@@ -227,7 +229,7 @@ class Bridge(WorkflowBridge):
         for attach in state.attached:
             if attach.revision > seen:
                 remember_batch(self._prefs, attach.path)
-                if not attach.readonly:
+                if not attach.readonly and self._remember_reopen:
                     remember_writable(self._prefs, attach.path)
         commit = state.layout_commit
         if commit is not None and commit != self._state.layout_commit and commit.collection:

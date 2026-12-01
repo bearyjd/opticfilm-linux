@@ -218,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         demo_dpi,
         load_command_text=load_command_text(),
         load_runner_note=load_runner_note(),
+        remember_reopen=args.fake is None,
     )
     provider = PreviewProvider(lambda n, p, kind: controller.preview_path(n, p, kind))
     engine, warnings = create_engine(bridge, provider)

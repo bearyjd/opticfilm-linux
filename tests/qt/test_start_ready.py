@@ -417,3 +417,54 @@ def test_main_reopens_outside_demo_mode_only(qapp, sweep600_dir, tmp_path, monke
         # one application serves every test: its names decide which settings file Qt uses
         for name, value in names.items():
             getattr(qapp, "set" + name[0].upper() + name[1:])(value)
+
+
+def test_a_demo_attach_leaves_what_the_next_normal_launch_reopens(
+    qapp, sweep600_dir, tmp_path, monkeypatch
+):
+    demo_factory = app_module.scanner_factory
+    _isolate_main(monkeypatch, tmp_path)
+    no_scanner = app_module.scanner_factory
+    monkeypatch.setattr(
+        app_module, "scanner_factory", lambda fake: demo_factory(fake) if fake else no_scanner(fake)
+    )
+    real, demo = _stored(tmp_path / "Real"), _stored(tmp_path / "Demo")
+    remember_writable(settings_module.QSettingsPrefs(), real)
+    bridges, engines, reopened = [], [], []
+    start = Bridge.start
+
+    def spy_start(self):
+        bridges.append(self)
+        start(self)
+
+    def kept_engine(*args, **kwargs):
+        engine, warnings = create_engine(*args, **kwargs)
+        engines.append(engine)
+        return engine, warnings
+
+    def session(*_):
+        bridge = bridges[-1]
+        if len(bridges) == 1:  # the demo session opens a batch for writing
+            bridge.openBatch(str(demo), False)
+            _drain(bridge)
+            smoke._wait(bridge, lambda: bridge.hasBatch and not bridge.readonly)
+        bridge._timer.stop()
+        bridge.shutdown()
+        return 0
+
+    monkeypatch.setattr(app_module, "create_engine", kept_engine)
+    monkeypatch.setattr(Bridge, "start", spy_start)
+    monkeypatch.setattr(Controller, "reopen_batch", lambda _self, path: reopened.append(path))
+    monkeypatch.setattr(type(QApplication.instance()), "exec", session)
+    names = {name: getattr(qapp, name)() for name in APP_NAMES}
+    try:
+        assert app_module.main(["--fake", str(sweep600_dir)]) == 0
+        prefs = settings_module.QSettingsPrefs()
+        assert _recent(prefs) == [demo]  # the demo attach was seen and listed
+        assert app_module.main([]) == 0
+        assert reopened == [real] and last_writable(prefs) == real
+    finally:
+        for engine in engines:
+            engine.deleteLater()
+        for name, value in names.items():  # one application serves every test
+            getattr(qapp, "set" + name[0].upper() + name[1:])(value)
