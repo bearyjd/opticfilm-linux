@@ -71,6 +71,15 @@ class StatusPoller:
     def current(self) -> ScannerStatus:
         return self.snapshot()[0]
 
+    def peek(self) -> ScannerStatus:
+        """``current()`` without the lock or a report, for a caller holding the controller's lock:
+        ``_report`` takes that one under this one, so this one is never taken under it. ``_ask``
+        stores the status before it clears ``_started``, so this order reads no older answer."""
+        started = self._started
+        if started is not None and self._clock() - started > self._timeout_s:
+            return ScannerStatus.ERROR
+        return self._status
+
     def snapshot(self) -> tuple[ScannerStatus, int]:
         """Cached status and the generation of the request that observed it."""
         with self._lock:

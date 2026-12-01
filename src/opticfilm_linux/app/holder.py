@@ -15,13 +15,19 @@ from opticfilm_linux.app.messages import (
     EJECT_DID_NOT_RUN,
     auto_eject_skipped_text,
     holder_failed_text,
+    scanner_text,
 )
 from opticfilm_linux.app.state import Banner
 from opticfilm_linux.batch.events import ScanFinished
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import BatchError
 from opticfilm_linux.scanner import holder_latch, interrupted
-from opticfilm_linux.scanner.base import HolderControl, ScanError, ScannerStatus
+from opticfilm_linux.scanner.base import (
+    FAULT_STATUSES,
+    HolderControl,
+    ScanError,
+    ScannerStatus,
+)
 from opticfilm_linux.scanner.driver import ScannerInUse, confirm_scanner_reset
 from opticfilm_linux.scanner.interrupted import ScannerInterrupted, ScannerRefused
 
@@ -41,6 +47,7 @@ AUTO_CUT_OFF = (
     "a scan or holder move was cut off. Power-cycle the scanner and press Confirm scanner reset"
 )
 NO_HOLDER_CONTROL = "this scanner cannot move the holder"
+STATUS_REFUSED = "Nothing moved. {}"
 DRIVER_ERROR = "the scanner driver ended the scan with an error. Check the slides"
 NEXT_STRIP_OFF = (
     "Load next holder is switched off by OPTICFILM_NEXT_STRIP. "
@@ -160,11 +167,28 @@ class HolderCommands:
             refusal = WAIT_HOLDER if busy else None
             if not busy:
                 refusal = SCANNER_INTERRUPTED if cut_off else self._holder_refusal()
+                if refusal is None and refused is None:  # the owner's own click or press
+                    refusal = self._status_refusal()
                 self._holder_busy = refusal is None
         if refusal is None or (busy and refused is None):
             return refusal is None
         self._set(_banner=Banner(refusal if refused is None else refused(refusal)))
         return False
+
+    def _status_refusal(self) -> str | None:
+        """Why the scanner's latest answer forbids a movement; called under the lock, because the
+        buttons shown can be older than that answer. Only a fault refuses: BUSY can be left over
+        from our own last movement (the driver's lock keeps two apart), UNKNOWN observed none."""
+        session = self._session
+        poller = session.poller if session is not None else None
+        if poller is None:
+            return None
+        status = poller.peek()
+        if status not in FAULT_STATUSES:
+            return None
+        if status is ScannerStatus.INTERRUPTED:
+            return SCANNER_INTERRUPTED
+        return STATUS_REFUSED.format(scanner_text(status))
 
     def confirm_scanner_reset(self) -> None:
         """The owner says the scanner was power-cycled and reloaded. Never talks to the scanner;

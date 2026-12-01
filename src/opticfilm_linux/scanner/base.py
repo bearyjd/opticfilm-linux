@@ -31,6 +31,8 @@ class ScannerStatus(StrEnum):
 
 # The only statuses in which an Eject press may be acted on (a holder may be absent, as in the UI).
 BUTTON_STATUSES = (ScannerStatus.READY, ScannerStatus.NOT_READY)
+# A fault: what the holder latch knew no longer holds, and an owner's move is refused.
+FAULT_STATUSES = (ScannerStatus.INTERRUPTED, ScannerStatus.ERROR, ScannerStatus.NOT_CONNECTED)
 
 
 @dataclass(frozen=True)

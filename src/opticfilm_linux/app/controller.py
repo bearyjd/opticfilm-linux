@@ -59,7 +59,13 @@ from opticfilm_linux.batch.model import (
 )
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchLocked, BatchStore
-from opticfilm_linux.scanner.base import BUTTON_STATUSES, HolderControl, Scanner, ScannerStatus
+from opticfilm_linux.scanner.base import (
+    BUTTON_STATUSES,
+    FAULT_STATUSES,
+    HolderControl,
+    Scanner,
+    ScannerStatus,
+)
 from opticfilm_linux.scanner.holder_latch import HolderLatch
 from opticfilm_linux.scanner.select import auto_eject_enabled, next_strip_enabled
 from opticfilm_linux.worker import lower_worker_priority
@@ -717,7 +723,7 @@ class Controller(
         if session is not None:
             self._sync_holder_latch(session.scanner)
         if (
-            status in (ScannerStatus.INTERRUPTED, ScannerStatus.ERROR, ScannerStatus.NOT_CONNECTED)
+            status in FAULT_STATUSES
             and sequence >= self._latch_applied
             and (self._holder_latch is not HolderLatch.UNKNOWN or not self._latch_invalidated)
         ):
