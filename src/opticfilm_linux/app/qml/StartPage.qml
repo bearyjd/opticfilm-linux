@@ -9,6 +9,22 @@ Kirigami.ScrollablePage {
     objectName: "startPage"
     property url parentFolder: ""
     property url exportFolder: ""
+    // Switch collection: the batch just closed, held by the bridge while this form is open, so it
+    // never changes under the form. Empty for an ordinary new batch.
+    readonly property var carry: bridge.switchCarry
+    readonly property bool switching: carry.path !== undefined
+    // Fixed for the form's life: the start page has no scanner session to ask again
+    readonly property bool showsScan: switching && carry.scanReady === true
+    // A resolution the five choices do not hold is added, not lost
+    readonly property var dpiOptions: switching && bridge.dpiChoices.indexOf(carry.dpi) < 0 ? bridge.dpiChoices.concat([carry.dpi]) : bridge.dpiChoices
+    // The turn and mirror a holder slot row starts with
+    function slotCarry(position) {
+        const entry = switching ? carry.slots.find(slot => slot.position === position) : undefined;
+        return entry !== undefined ? entry : {
+            rotation: 0,
+            mirror: false
+        };
+    }
     readonly property string automaticExportProblem: autoExportSwitch.checked ? bridge.automaticExportProblem : ""
     readonly property var automaticExportInputs: [autoExportSwitch.checked, parentFolder.toString(), nameField.text, exportFolder.toString()]
     readonly property string dateText: dateField.dateText
@@ -60,7 +76,8 @@ Kirigami.ScrollablePage {
         if (!formReady || (nameField.text !== "" && nameField.text !== guessedName))
             return;
         const parts = decodeURIComponent(parentFolder.toString()).split("/").filter(part => part !== "");
-        guessedName = bridge.guessBatchName(knowField.text, parts.length > 0 ? parts[parts.length - 1] : "");
+        // Switching: the Name follows the Collection; nothing is guessed from notes or folders
+        guessedName = switching ? collectionField.text : bridge.guessBatchName(knowField.text, parts.length > 0 ? parts[parts.length - 1] : "");
         nameField.text = guessedName;
         if (guessedName !== "")
             prefilled = true;
@@ -85,11 +102,15 @@ Kirigami.ScrollablePage {
     readonly property var batchNameInputs: [parentFolder.toString(), nameField.text]
     onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
-        exportFolder = bridge.lastExportFolder;
-        prefillFromLastBatch();
+        exportFolder = switching ? carry.exportFolder : bridge.lastExportFolder;
+        if (switching)
+            parentFolder = carry.parent;
+        else
+            prefillFromLastBatch();
         formReady = true;
         bridge.checkBatchName(...batchNameInputs); // drops the answer about an earlier form
-        bridge.requestParentPrefill();
+        if (!switching)
+            bridge.requestParentPrefill();
     }
     Connections {
         target: bridge
@@ -131,7 +152,7 @@ Kirigami.ScrollablePage {
             color: Theme.muted
         }
         Kirigami.Heading {
-            text: qsTr("New batch")
+            text: page.switching ? qsTr("Switch collection") : qsTr("New batch")
             level: 2
         }
         Card {
@@ -314,6 +335,8 @@ Kirigami.ScrollablePage {
                     objectName: "newBatchCollection"
                     Kirigami.FormData.label: qsTr("Collection:")
                     placeholderText: qsTr("Optional folder name")
+                    onTextChanged: if (page.switching) page.fillName()
+                    Component.onCompleted: if (page.switching) forceActiveFocus()
                 }
                 QQC2.SpinBox {
                     id: boxField
@@ -341,6 +364,7 @@ Kirigami.ScrollablePage {
                     to: 999
                     value: 140
                     editable: true
+                    Component.onCompleted: if (page.switching) value = page.carry.sectionSize
                 }
                 QQC2.TextField {
                     id: albumField
@@ -352,13 +376,13 @@ Kirigami.ScrollablePage {
                     id: dpiBox
                     objectName: "newBatchDpi"
                     Kirigami.FormData.label: qsTr("Resolution (dpi):")
-                    model: bridge.dpiChoices.map(dpi => ({
+                    model: page.dpiOptions.map(dpi => ({
                                 value: dpi
                             }))
                     textRole: "value"
                     valueRole: "value"
                     enabled: bridge.demoDpi === 0
-                    Component.onCompleted: currentIndex = Math.max(0, bridge.dpiChoices.indexOf(bridge.defaultDpi))
+                    Component.onCompleted: currentIndex = Math.max(0, page.dpiOptions.indexOf(page.switching ? page.carry.dpi : bridge.defaultDpi))
                 }
                 RowLayout {
                     Kirigami.FormData.label: qsTr("Export folder:")
@@ -395,7 +419,7 @@ Kirigami.ScrollablePage {
                     ]
                     textRole: "label"
                     valueRole: "key"
-                    Component.onCompleted: currentIndex = Math.max(0, indexOfValue(bridge.lastExportFormat))
+                    Component.onCompleted: currentIndex = Math.max(0, indexOfValue(page.switching ? page.carry.exportFormat : bridge.lastExportFormat))
                 }
                 QQC2.ComboBox {
                     id: jpegSizeBox
@@ -414,7 +438,7 @@ Kirigami.ScrollablePage {
                     textRole: "label"
                     valueRole: "key"
                     enabled: exportFormatBox.currentValue === "jpeg"
-                    Component.onCompleted: currentIndex = Math.max(0, indexOfValue(bridge.lastExportJpegSize))
+                    Component.onCompleted: currentIndex = Math.max(0, indexOfValue(page.switching ? page.carry.jpegSize : bridge.lastExportJpegSize))
                 }
                 QQC2.Switch {
                     id: autoExportSwitch
@@ -422,6 +446,7 @@ Kirigami.ScrollablePage {
                     Kirigami.FormData.label: qsTr("Automatic export:")
                     text: qsTr("Export JPEGs after each tray")
                     checked: bridge.autoExportDefault
+                    Component.onCompleted: if (page.switching) checked = page.carry.autoExport
                 }
                 QQC2.Label {
                     color: Theme.text
@@ -436,6 +461,7 @@ Kirigami.ScrollablePage {
                     objectName: "newBatchKeepRaw"
                     text: qsTr("Keep raw scans after export")
                     checked: bridge.defaultKeepRaw
+                    Component.onCompleted: if (page.switching) checked = page.carry.keepRaw
                 }
                 QQC2.Label {
                     color: Theme.text
@@ -450,12 +476,16 @@ Kirigami.ScrollablePage {
                     Kirigami.FormData.label: qsTr("Slide orientation:")
                     QQC2.ComboBox {
                         id: rotationBox
+                        objectName: "newBatchRotation"
                         model: bridge.rotationChoices
                         displayText: qsTr("%1° clockwise").arg(currentText)
+                        Component.onCompleted: if (page.switching) currentIndex = Math.max(0, bridge.rotationChoices.indexOf(page.carry.rotation))
                     }
                     QQC2.CheckBox {
                         id: mirrorBox
+                        objectName: "newBatchMirror"
                         text: qsTr("Mirror")
+                        Component.onCompleted: if (page.switching) checked = page.carry.mirror
                     }
                 }
                 QQC2.Label {
@@ -467,25 +497,35 @@ Kirigami.ScrollablePage {
                     id: slotsBox
                     objectName: "slotOrientationsToggle"
                     text: qsTr("Some holder slots are always loaded differently")
+                    // Slots above the fourth have no row; they are kept whatever the owner does here
+                    Component.onCompleted: if (page.switching) checked = page.carry.slots.some(slot => slot.position <= 4)
                 }
                 SlotRow {
                     id: slot1
                     position: 1
+                    initialRotation: page.slotCarry(1).rotation
+                    initialMirror: page.slotCarry(1).mirror
                     visible: slotsBox.checked
                 }
                 SlotRow {
                     id: slot2
                     position: 2
+                    initialRotation: page.slotCarry(2).rotation
+                    initialMirror: page.slotCarry(2).mirror
                     visible: slotsBox.checked
                 }
                 SlotRow {
                     id: slot3
                     position: 3
+                    initialRotation: page.slotCarry(3).rotation
+                    initialMirror: page.slotCarry(3).mirror
                     visible: slotsBox.checked
                 }
                 SlotRow {
                     id: slot4
                     position: 4
+                    initialRotation: page.slotCarry(4).rotation
+                    initialMirror: page.slotCarry(4).mirror
                     visible: slotsBox.checked
                 }
                 QQC2.Label {
@@ -496,17 +536,37 @@ Kirigami.ScrollablePage {
                     wrapMode: Text.WordWrap
                     Layout.maximumWidth: Theme.gu * 24
                 }
+                QQC2.Label {
+                    objectName: "switchNotReady"
+                    visible: page.switching && !page.showsScan
+                    font.pixelSize: Theme.fontBody
+                    text: qsTr("Creates the batch. The scanner is not ready, so nothing is scanned.")
+                    color: Theme.muted
+                    wrapMode: Text.WordWrap
+                    Layout.maximumWidth: Theme.gu * 24
+                }
                 PillButton {
                     objectName: "createBatch"
-                    text: qsTr("Create batch")
-                    icon.name: "document-new"
+                    text: page.showsScan ? qsTr("Scan") : qsTr("Create batch")
+                    icon.name: page.showsScan ? "scanner" : "document-new"
                     highlighted: true
-                    enabled: page.parentFolder.toString() !== "" && nameField.text.trim() !== "" && page.dateProblem === "" && page.automaticExportProblem === "" && bridge.nameTakenProblem === ""
+                    enabled: !bridge.creating && page.parentFolder.toString() !== "" && nameField.text.trim() !== "" && page.dateProblem === "" && page.automaticExportProblem === "" && bridge.nameTakenProblem === ""
                     onClicked: {
+                        // Only a click on a button that says Scan may carry a scan
+                        if (page.showsScan)
+                            bridge.armSwitchScan();
                         // hidden slot rows do not count: the owner said all slots are loaded alike
                         const slots = slotsBox.checked ? [slot1, slot2, slot3, slot4] : [];
                         bridge.newBatch(page.parentFolder.toString(), nameField.text, albumField.text, page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportFolder.toString(), exportFormatBox.currentValue, jpegSizeBox.currentValue, collectionField.text, boxField.value, sectionField.text, sectionSizeField.value, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text);
                     }
+                }
+                PillButton {
+                    objectName: "switchCollectionCancel"
+                    visible: page.switching
+                    enabled: !bridge.creating
+                    text: qsTr("Back to %1").arg(page.carry.name)
+                    icon.name: "go-previous"
+                    onClicked: bridge.cancelSwitchCollection()
                 }
             }
         }

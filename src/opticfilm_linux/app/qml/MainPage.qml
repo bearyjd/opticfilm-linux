@@ -85,7 +85,7 @@ Kirigami.Page {
                 continue;
             if (item === primaryButton)
                 total += buttonGrid.longestPrimary;
-            else if (item === nextSectionButton || item === finishBoxButton)
+            else if (item === nextSectionButton || item === finishBoxButton || item === switchCollectionButton)
                 total += Math.ceil(item.implicitWidth);
             else
                 total += item.Layout.minimumWidth;
@@ -492,6 +492,18 @@ Kirigami.Page {
                     onClicked: bridge.finishBox(true)
                 }
                 QQC2.Button {
+                    id: switchCollectionButton
+                    objectName: "switchCollectionButton"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: buttonGrid.holdsAll ? Math.ceil(implicitWidth) : page.toolbarFloor
+                    clip: true
+                    text: qsTr("Switch collection…")
+                    // Where the header has the room; the action in the overflow menu is always there
+                    visible: bridge.collection !== "" && page.expanded
+                    onClicked: bridge.switchCollection()
+                }
+                QQC2.Button {
                     id: trayToggle
                     objectName: "trayDrawerToggle"
                     Layout.fillWidth: true
@@ -598,6 +610,13 @@ Kirigami.Page {
                             icon.name: "configure"
                             displayHint: Kirigami.DisplayHint.AlwaysHide
                             onTriggered: workflowSettingsDialog.open()
+                        },
+                        // Last, so the menu rows the layout tests reach (theme, shortcuts) keep their place
+                        Kirigami.Action {
+                            objectName: "switchCollectionAction"
+                            text: qsTr("Switch collection…")
+                            icon.name: "document-new"
+                            onTriggered: bridge.switchCollection()
                         }
                     ]
                 }

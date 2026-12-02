@@ -4,6 +4,8 @@ No behaviour lives here beyond translating types, debouncing slider moves, and r
 recent batches. Everything it calls on the controller returns at once.
 """
 
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -127,8 +129,10 @@ class Bridge(WorkflowBridge):
         parent=None,
         load_command_text: str | None = None,
         load_runner_note: str = "",
+        clock: Callable[[], float] = time.monotonic,  # the switch scan's deadline
     ) -> None:
         super().__init__(parent)
+        self._init_switch(clock)
         self._controller = controller
         self._load_command = load_command_text or load_command(None)
         self._load_runner_note = load_runner_note
@@ -210,6 +214,7 @@ class Bridge(WorkflowBridge):
                 )
                 self._pending_export = None
         self._remember(state)  # against the previous state, and before the window re-reads
+        self._note_switch_state(state)
         self._state = state
         self._trays.set_rows([_tray_dict(t) for t in state.trays])
         self._sheet.set_rows(sheet_rows(state))
@@ -220,6 +225,7 @@ class Bridge(WorkflowBridge):
         self.changed.emit()
         if replaced:
             self.batchReplaced.emit()
+        self._run_scan_token(state)
 
     def _remember(self, state: AppState) -> None:
         """Save what is new in ``state``: batches that attached and a committed filing layout."""
@@ -394,16 +400,19 @@ class Bridge(WorkflowBridge):
 
     @Slot(bool)
     def finishBox(self, next_box: bool) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.finish_box(next_box)
 
     @Slot(str, bool)
     def openBatch(self, path: str, readonly: bool) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._pending.clear()
         self._controller.open_batch(Path(path), readonly=readonly)
 
     @Slot()
     def openLastReadonly(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         if self._state.locked_dir is not None:
             self.openBatch(str(self._state.locked_dir), True)
 
@@ -414,6 +423,7 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def closeBatch(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.close_batch()
 
@@ -430,6 +440,7 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def scan(self) -> None:
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.scan()
 
@@ -443,6 +454,7 @@ class Bridge(WorkflowBridge):
 
     @Slot(int)
     def rescan(self, number: int) -> None:
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.rescan(number)
 
@@ -452,10 +464,12 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def ejectHolder(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._controller.eject_holder()
 
     @Slot()
     def firstLoad(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._controller.first_load()
 
     @Slot()
@@ -468,11 +482,13 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def loadNextHolder(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._controller.load_next_holder()
 
     @Slot()
     def loadAndScan(self) -> None:  # noqa: N802
         """The owner's "holder seated and latched": load it, wait for READY, scan it."""
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.load_and_scan()
 
@@ -660,6 +676,7 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def shutdown(self) -> None:
+        self._drop_scan_intent()
         self._timer.stop()
         self._destination.close()
         self._close_form_checks()

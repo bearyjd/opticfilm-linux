@@ -9,14 +9,20 @@ from PySide6.QtCore import Property, QUrl, Signal, Slot
 from opticfilm_linux.app.prefs import batch_subfolder, last_writable, last_writable_record
 from opticfilm_linux.app.qt import form_checks
 from opticfilm_linux.app.qt.destination import DestinationCheck
-from opticfilm_linux.app.qt.selection import SelectionBridge
+from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
 from opticfilm_linux.batch.batch_name import guess_batch_name
 from opticfilm_linux.batch.guess import guess_batch
 from opticfilm_linux.batch.metadata import EstimatedDate
 from opticfilm_linux.batch.slots import slot_orientations
 
 
-class StartBridge(SelectionBridge):
+def _form_slots(rotations: list[int] | None, mirrors: list[bool] | None):
+    """The slot rows' turns and mirrors, slot 1 first, as the batch's canonical slots."""
+    turned = {i: int(r) for i, r in enumerate(rotations or (), start=1)}
+    return slot_orientations(turned, [i for i, m in enumerate(mirrors or (), start=1) if m])
+
+
+class StartBridge(SwitchBridge):
     """Mixin base of Bridge: needs its _controller, _demo_dpi, _destination, _pending and _prefs."""
 
     prefillParentChanged = Signal()  # noqa: N815
@@ -53,6 +59,7 @@ class StartBridge(SelectionBridge):
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802
         """Open the batch last opened for writing again; with none remembered, do nothing."""
+        self._drop_scan_intent()
         record = last_writable_record(self._prefs)
         if record is None:
             return
@@ -209,11 +216,10 @@ class StartBridge(SelectionBridge):
         description: str = "",
     ) -> None:
         """``slot_rotations`` and ``slot_mirrors`` are per holder slot, slot 1 first."""
-        rotations = {i: int(r) for i, r in enumerate(slot_rotations or (), start=1)}
-        mirrored = [i for i, m in enumerate(slot_mirrors or (), start=1) if m]
+        if self._create_running():
+            return
         folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), name)
-        self._pending.clear()
-        self._controller.new_batch(
+        ticket = self._controller.new_batch(
             folder,
             name.strip() or folder.name,
             album,
@@ -221,7 +227,7 @@ class StartBridge(SelectionBridge):
             dpi,
             rotation,
             mirror,
-            slot_orientations(rotations, mirrored),
+            _form_slots(slot_rotations, slot_mirrors),
             export_dir=QUrl(export_dir).toLocalFile() or export_dir,
             export_format=export_format,  # type: ignore[arg-type]
             jpeg_size=jpeg_size,  # type: ignore[arg-type]
@@ -232,7 +238,9 @@ class StartBridge(SelectionBridge):
             section=section,
             section_size=section_size,
             description=description,
+            base=self._switch_base(),
         )
+        self._create_started(ticket)
 
     @Slot(str, result="QVariantMap")
     def guessBatch(self, text: str) -> dict[str, Any]:  # noqa: N802

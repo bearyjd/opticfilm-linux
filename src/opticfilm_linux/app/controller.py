@@ -52,6 +52,7 @@ from opticfilm_linux.app.state import (
     build_state,
 )
 from opticfilm_linux.app.status import CachedStatusScanner, StatusPoller
+from opticfilm_linux.app.switch_commands import SwitchCommands
 from opticfilm_linux.app.workflow_settings import WorkflowSettings
 from opticfilm_linux.batch.events import ScanFinished, SlideUpdated, TrayFailed, TrayStageChanged
 from opticfilm_linux.batch.manifest import ManifestFormatError
@@ -103,6 +104,7 @@ class Controller(
     ReviewCommands,
     ScanOpeningsCommands,
     SelectionCommands,
+    SwitchCommands,
     WorkflowSettings,
 ):
     def __init__(
@@ -147,6 +149,7 @@ class Controller(
         self._batch_session = 0
         self._attached: tuple[Attach, ...] = ()
         self._layout_commit: LayoutCommit | None = None
+        self._init_switch()
         self._locked_dir: Path | None = None
         self._closing = threading.Event()
         self._initialize_jobs()
@@ -540,6 +543,7 @@ class Controller(
             "attached": self._attached,
             "locked_dir": self._locked_dir,
             "layout_commit": self._layout_commit,
+            **self._switch_history(),
         }
 
     # -- events and refresh --------------------------------------------------------------
