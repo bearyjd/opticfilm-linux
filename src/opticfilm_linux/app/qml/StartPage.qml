@@ -550,6 +550,9 @@ Kirigami.ScrollablePage {
                     text: page.showsScan ? qsTr("Scan") : qsTr("Create batch")
                     icon.name: page.showsScan ? "scanner" : "document-new"
                     highlighted: true
+                    // Enter never carries a scan: while the button reads Scan it does nothing (Space and a
+                    // click still work); when it only creates, Enter clicks it as before.
+                    enterInstead: page.showsScan ? () => {} : null
                     enabled: !bridge.creating && page.parentFolder.toString() !== "" && nameField.text.trim() !== "" && page.dateProblem === "" && page.automaticExportProblem === "" && bridge.nameTakenProblem === ""
                     onClicked: {
                         // Only a click on a button that says Scan may carry a scan

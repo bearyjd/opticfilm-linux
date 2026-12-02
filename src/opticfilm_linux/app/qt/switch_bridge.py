@@ -69,6 +69,8 @@ class SwitchBridge(SelectionBridge):
     creating = Property(bool, lambda self: self._create_ticket is not None, notify=creatingChanged)
 
     def _init_switch(self, clock: Callable[[], float]) -> None:
+        # Must be the controller's clock: compared with Created.attached_at (both time.monotonic
+        # in qt/app.py; the tests pass one shared clock to both).
         self._switch_clock = clock
         self._form_carry: SwitchCarry | None = None  # held until some batch attaches
         self._form_map: dict = {}

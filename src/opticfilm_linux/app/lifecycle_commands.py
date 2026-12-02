@@ -157,22 +157,26 @@ class LifecycleCommands:
         move). ``created``: the job attaches a new batch, and says so once it has."""
         self._cancel_queued_holder()
         with self._lock:
-            refused = self._holder_busy
-            if not refused:
+            if self._holder_busy:
+                ticket = 0
+            else:
                 self._lifecycle_pending += 1
                 self._lifecycle_ticket += 1
                 ticket = self._lifecycle_ticket
-        if refused:
+
+                def run() -> None:
+                    job()
+                    if created:
+                        self._mark_created(ticket)
+
+                # Submitted under the lock so queue order is ticket order. Only the queueing
+                # happens here: the job runs on the worker, which waits for this lock if it needs
+                # it, and submit() neither blocks nor calls back into the controller.
+                future = self._run(run, message, droppable=True)
+        if ticket == 0:
             self._set(_banner=Banner("Wait for the eject/load to finish"))
             return 0
-
-        def run() -> None:
-            job()
-            if created:
-                self._mark_created(ticket)
-
-        # Draining jobs and opening/closing hardware must run without the state lock.
-        future = self._run(run, message, droppable=True)
+        # Draining jobs and opening/closing hardware run without the state lock.
         self._track(future, self._lifecycle_finished)
         return ticket
 
