@@ -66,12 +66,16 @@ QQC2.Frame {
                 text: qsTr("Load")
                 visible: !card.active
                 enabled: bridge.canFirstLoad
+                // Enter never runs a first load (some themes click any button on Enter)
+                Keys.onReturnPressed: event => event.accepted = true
+                Keys.onEnterPressed: event => event.accepted = true
                 onClicked: bridge.firstLoad()
             }
             PillButton {
                 objectName: "firstLoadDoneButton"
                 text: qsTr("Done")
                 visible: bridge.loadPhase === "await_reinsert"
+                enterInstead: () => {}  // Done starts the load: Space or a click, never Enter
                 onClicked: bridge.firstLoadDone()
             }
             PillButton {

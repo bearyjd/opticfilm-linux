@@ -12,8 +12,18 @@ QQC2.Button {
     font.pixelSize: Theme.fontBody
     font.weight: Font.DemiBold
 
-    Keys.onReturnPressed: if (enabled) click()
-    Keys.onEnterPressed: if (enabled) click()
+    // Enter clicks the button once per press, never on auto-repeat. A button Enter must not click
+    // (a load) sets enterInstead: it gets the key event, and the platform theme's own Enter click
+    // (some themes click any button on Enter) never sees it, because this handler accepts it first.
+    property var enterInstead: null
+    function pressEnter(event) {
+        if (enterInstead)
+            enterInstead(event);
+        else if (enabled && !event.isAutoRepeat)
+            click();
+    }
+    Keys.onReturnPressed: event => pressEnter(event)
+    Keys.onEnterPressed: event => pressEnter(event)
 
     property bool danger: false
     readonly property color fillColor: danger ? Theme.danger : Theme.accent

@@ -81,6 +81,8 @@ Rectangle {
     property bool requested: false
     property string requestedScope: ""
     signal reviewFocusRequested()
+    // Enter saved the description and the focus is going back to the page
+    signal enterSaved()
 
     // short windows: the thinnest band that still holds a full-size control
     readonly property real verticalInset: shortWindow ? Theme.spacingSmall / 4 : Theme.spacingSmall
@@ -361,8 +363,10 @@ Rectangle {
                 }
                 onAccepted: {
                     strip.applyDescription(true);
-                    if (!strip.descriptionDirty)  // a refused edit stays here to be corrected
+                    if (!strip.descriptionDirty) {  // a refused edit stays here to be corrected
+                        strip.enterSaved();
                         strip.reviewFocusRequested();
+                    }
                 }
                 // Qt emits editingFinished before accepted: Add to description waits for Enter
                 onEditingFinished: {

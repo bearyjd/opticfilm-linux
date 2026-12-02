@@ -6,6 +6,9 @@ Run with: QT_QPA_PLATFORM=offscreen pytest -m qt tests/qt/test_load_and_scan_ui.
 
 import dataclasses
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -13,11 +16,19 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QUrl  # noqa: E402
-from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QCoreApplication,
+    QEvent,
+    QLibraryInfo,
+    QObject,
+    QPointF,
+    Qt,
+    QUrl,
+)
+from PySide6.QtGui import QGuiApplication, QKeyEvent  # noqa: E402
 from PySide6.QtQuick import QQuickItem  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from test_follow_ui import _overflow_open  # noqa: E402
+from test_follow_ui import overflow_open  # noqa: E402
 from test_qt_smoke import _wait, qapp  # noqa: E402, F401
 
 from opticfilm_linux.app import prefs as preferences  # noqa: E402
@@ -32,6 +43,11 @@ from opticfilm_linux.scanner.fake import FakeScanner  # noqa: E402
 
 ENV = "OPTICFILM_LOAD_AND_SCAN"
 LABEL = "Holder latched – Load & scan"
+THEME = "QT_QPA_PLATFORMTHEME"
+ENTERS = (
+    (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+    (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
+)
 
 
 class LoadScanner(FakeScanner):
@@ -139,6 +155,7 @@ def _record(bridge, monkeypatch):
     monkeypatch.setattr(controller, "scan", lambda: log.append("scan"))
     monkeypatch.setattr(controller, "load_next_holder", lambda: log.append("load"))
     monkeypatch.setattr(controller, "first_load", lambda: log.append("first_load"))
+    monkeypatch.setattr(controller, "first_load_done", lambda: log.append("first_load_done"))
     monkeypatch.setattr(controller, "eject_holder", lambda: log.append("eject"))
     monkeypatch.setattr(controller, "finish_box", lambda next_box: log.append("finish"))
     return log
@@ -327,10 +344,7 @@ def test_enter_in_a_text_field_does_not_scan(window, monkeypatch, can_scan):
     field = root.findChild(QQuickItem, "metaDescription")
     assert field is not None
     for typed in ("", "x"):  # an untouched field, and one whose Enter saves what was typed
-        for key, modifiers in (
-            (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
-            (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
-        ):
+        for key, modifiers in ENTERS:
             field.forceActiveFocus()
             QTest.qWait(30)
             if typed:
@@ -338,26 +352,21 @@ def test_enter_in_a_text_field_does_not_scan(window, monkeypatch, can_scan):
             _enter(root, key, modifiers=modifiers)
             assert log == []
     _focus_page(root)
+    _wait_out_double_enter()
     _enter(root)
     assert log == ["scan" if can_scan else "load_and_scan"]
 
 
-@pytest.mark.parametrize("name", ["ejectButton", "primaryActionButton", "loadAndScanButton"])
-def test_enter_on_a_focused_button_does_not_start_load_and_scan(window, monkeypatch, name):
+@pytest.mark.parametrize("name", ["ejectButton", "loadAndScanButton"])
+def test_enter_on_eject_or_load_and_scan_with_the_focus_starts_nothing(window, monkeypatch, name):
     """Tab to Eject, then Enter: the key is about that button, never a motor chain."""
     bridge, root, _scanner, _prefs = window()
     bridge.setLoadAndScan(True)
     log = _record(bridge, monkeypatch)
     _force(bridge, can_scan=True, can_load_and_scan=True, can_eject=True)
-    button = root.findChild(QQuickItem, name)
-    assert button is not None
-    button.forceActiveFocus()
-    QTest.qWait(30)
-    assert button.hasActiveFocus()
+    _tab_to(root, name)
     _both_enters(root)
-    assert "load_and_scan" not in log
-    if name != "primaryActionButton":  # that one's own action is Scan
-        assert "scan" not in log
+    assert log == []
 
 
 def _tab_to(root, name):
@@ -378,7 +387,7 @@ def _open_finish_dialog(bridge, root):
 
 
 def _open_overflow(bridge, root):
-    _overflow_open(bridge, root)
+    overflow_open(bridge, root)
     page = _item(root, "mainPage")
     _wait(bridge, lambda: page.property("ownerEditing"), label="overflow menu")
     QTest.qWait(300)  # the enter transition
@@ -403,11 +412,12 @@ def test_enter_on_focused_button_or_open_dialog_does_not_scan(window, monkeypatc
     assert "load" not in log and "first_load" not in log
 
 
-def test_enter_that_answers_a_dialog_does_not_start_load_and_scan(window, monkeypatch):
+@pytest.mark.parametrize("can_scan", [True, False])
+def test_enter_that_answers_a_dialog_starts_nothing(window, monkeypatch, can_scan):
     bridge, root, _scanner, _prefs = window()
     bridge.setLoadAndScan(True)
     log = _record(bridge, monkeypatch)
-    _force(bridge, can_scan=False, can_load_and_scan=True, can_finish_box=True)
+    _force(bridge, can_scan=can_scan, can_load_and_scan=True, can_finish_box=True)
     dialog = _item(root, "finishBoxDialog")
     dialog.open()
     _wait(bridge, lambda: dialog.property("opened"), label="finish dialog")
@@ -415,6 +425,214 @@ def test_enter_that_answers_a_dialog_does_not_start_load_and_scan(window, monkey
     QTest.qWait(100)
     assert not dialog.property("opened")
     assert log == []
+
+
+def _wait_out_double_enter():
+    QTest.qWait(QGuiApplication.styleHints().mouseDoubleClickInterval() + 100)
+
+
+@pytest.mark.parametrize("can_scan", [True, False])
+@pytest.mark.parametrize("typed", ["", "x"])
+def test_a_double_enter_in_the_description_does_not_scan(window, monkeypatch, can_scan, typed):
+    bridge, root, _scanner, _prefs = window()
+    bridge.setLoadAndScan(True)
+    log = _record(bridge, monkeypatch)
+    _force(bridge, can_scan=can_scan, can_load_and_scan=True)
+    field = root.findChild(QQuickItem, "metaDescription")
+    for key, modifiers in ENTERS:
+        field.forceActiveFocus()
+        QTest.qWait(30)
+        if typed:
+            QTest.keyClick(root, Qt.Key.Key_X)
+        _enter(root, key, modifiers=modifiers)  # saves and hands the focus back
+        assert not field.hasActiveFocus()
+        _enter(root, key, modifiers=modifiers)  # the second half of a double press
+        assert log == []
+        _wait_out_double_enter()
+        _enter(root, key, modifiers=modifiers)  # a later, separate press
+        assert log == ["scan" if can_scan else "load_and_scan"]
+        log.clear()
+
+
+# -- Enter on a focused button ---------------------------------------------------------------
+
+NO_GATES = {
+    "can_scan": False,
+    "can_load_and_scan": False,
+    "can_load_next": False,
+    "can_first_load": False,
+    "can_confirm_scanner": False,
+}
+# what the primary button reads, and what a click on it records (Restart opens a dialog)
+PRIMARY = {
+    "load next": ({"can_load_next": True}, "Load next holder", ["load"]),
+    "first load": ({"can_first_load": True}, "First load…", ["first_load"]),
+    "restart": ({"can_confirm_scanner": True}, "Restart scanner…", []),
+}
+LOAD_BUTTONS = {
+    "loadNextButton": ({"can_load_next": True}, "load"),
+    "firstLoadButton": ({"can_first_load": True}, "first_load"),
+    "firstLoadDoneButton": (
+        {"load_phase": "await_reinsert", "holder_busy": True},
+        "first_load_done",
+    ),
+}
+
+
+def _click(root, name):
+    item = root.findChild(QQuickItem, name)
+    assert item.isVisible() and item.isEnabled(), name
+    centre = item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+    QTest.mouseClick(root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)
+    QTest.qWait(30)
+
+
+def _show_every_status_entry(root, name):
+    """A short window shows one status entry; the holder latch note comes first."""
+    area = root.findChild(QQuickItem, name)
+    while area is not None and area.property("entryKeys") is None:
+        area = area.parentItem()
+    area.setProperty("expanded", True)
+    QTest.qWait(30)
+
+
+def _primary(window, monkeypatch, state):
+    bridge, root, _scanner, _prefs = window()
+    bridge.setLoadAndScan(True)
+    log = _record(bridge, monkeypatch)
+    fields, label, clicked = PRIMARY[state]
+    _force(bridge, **{**NO_GATES, **fields})
+    assert _item(root, "primaryActionButton").property("text") == label
+    return bridge, root, log, clicked, _item(root, "confirmScannerDialog")
+
+
+@pytest.mark.parametrize("reach", ["tab", "click"])
+@pytest.mark.parametrize("state", PRIMARY)
+def test_enter_on_the_focused_primary_button_never_loads(window, monkeypatch, state, reach):
+    bridge, root, log, clicked, dialog = _primary(window, monkeypatch, state)
+    if reach == "tab":
+        _tab_to(root, "primaryActionButton")
+    else:
+        _click(root, "primaryActionButton")
+        assert log == clicked
+        if state == "restart":
+            _wait(bridge, lambda: dialog.property("opened"), label="restart dialog")
+            QTest.keyClick(root, Qt.Key.Key_Escape)
+            _wait(bridge, lambda: not dialog.property("visible"), label="restart dialog closed")
+            _force(bridge, **{**NO_GATES, **PRIMARY[state][0]})  # the dialog's close refreshed it
+        log.clear()
+    _both_enters(root)
+    QTest.qWait(100)
+    assert log == []
+    assert not dialog.property("visible")
+
+
+@pytest.mark.parametrize("state", PRIMARY)
+def test_space_on_the_focused_primary_button_still_activates_it(window, monkeypatch, state):
+    bridge, root, log, clicked, dialog = _primary(window, monkeypatch, state)
+    _tab_to(root, "primaryActionButton")
+    QTest.keyClick(root, Qt.Key.Key_Space)
+    QTest.qWait(30)
+    assert log == clicked
+    if state == "restart":
+        _wait(bridge, lambda: dialog.property("opened"), label="restart dialog")
+
+
+@pytest.mark.parametrize(
+    ("setting", "can_scan", "expected"),
+    [(True, True, ["scan"]), (True, False, ["load_and_scan"]), (False, False, [])],
+    ids=["scan", "load and scan", "setting off"],
+)
+def test_enter_on_the_focused_primary_button_runs_once_per_press(
+    window, monkeypatch, setting, can_scan, expected
+):
+    bridge, root, _scanner, _prefs = window()
+    bridge.setLoadAndScan(setting)
+    log = _record(bridge, monkeypatch)
+    _force(bridge, **{**NO_GATES, "can_scan": can_scan, "can_load_and_scan": True})
+    _tab_to(root, "primaryActionButton")
+    for key, modifiers in ENTERS:
+        _enter(root, key, modifiers=modifiers)
+        for _ in range(5):  # the key is held
+            _enter(root, key, True, modifiers)
+        assert log == expected
+        log.clear()
+
+
+def test_held_enter_on_a_focused_pill_button_acts_once(window, monkeypatch):
+    from opticfilm_linux.app.state import Banner
+
+    bridge, root, _scanner, _prefs = window()
+    closed = []
+    monkeypatch.setattr(bridge._controller, "close_batch", lambda: closed.append(True))
+    banner = Banner("Scanner error. Your accepted slides are saved.", scanner_problem=True)
+    _force(bridge, banner=banner, banner_can_close=True)
+    for key, modifiers in ENTERS:
+        _tab_to(root, "bannerCloseBatch")
+        _enter(root, key, modifiers=modifiers)
+        for _ in range(5):
+            _enter(root, key, True, modifiers)
+        assert closed == [True]
+        closed.clear()
+
+
+@pytest.mark.parametrize("reach", ["tab", "click"])
+@pytest.mark.parametrize("name", LOAD_BUTTONS)
+def test_enter_on_a_focused_load_button_never_loads(window, monkeypatch, name, reach):
+    bridge, root, _scanner, _prefs = window()
+    bridge.setLoadAndScan(True)
+    log = _record(bridge, monkeypatch)
+    fields, action = LOAD_BUTTONS[name]
+    _force(bridge, **{**NO_GATES, **fields})
+    _show_every_status_entry(root, name)
+    if reach == "click":
+        _click(root, name)
+        assert log == [action]
+        log.clear()
+    else:
+        _tab_to(root, name)
+    _both_enters(root)
+    _both_enters(root, repeat=True)
+    assert log == []
+    _tab_to(root, name)
+    QTest.keyClick(root, Qt.Key.Key_Space)  # the button itself still works
+    QTest.qWait(30)
+    assert log == [action]
+
+
+# -- a platform theme where Enter clicks any button -------------------------------------------
+
+
+def test_this_theme_clicks_a_focused_button_on_enter(window, monkeypatch):
+    if os.environ.get(THEME) != "gtk3":
+        pytest.skip("only in the run under the gtk3 theme")
+    bridge, root, _scanner, _prefs = window()
+    log = _record(bridge, monkeypatch)
+    _force(bridge, can_eject=True)
+    _tab_to(root, "ejectButton")
+    _enter(root)
+    assert log == ["eject"]
+
+
+def test_enter_rules_hold_where_the_theme_clicks_buttons_on_enter():
+    """The offscreen default only clicks on Space; some desktop themes also click on Enter."""
+    plugins = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))
+    if os.environ.get(THEME) == "gtk3" or not (plugins / "platformthemes/libqgtk3.so").exists():
+        pytest.skip("no gtk3 platform theme to run under")
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        pytest.skip("the gtk3 theme needs a display")
+    chosen = (
+        "this_theme_clicks or focused_primary_button or focused_load_button or focused_pill_button"
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-m", "qt", "-k", chosen, __file__],
+        env={**os.environ, THEME: "gtk3"},
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert run.returncode == 0, run.stdout[-4000:]
+    assert "skipped" not in run.stdout.splitlines()[-1]
 
 
 # -- phases ---------------------------------------------------------------------------------------

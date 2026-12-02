@@ -131,7 +131,7 @@ MORE_BUTTON = """(function() {
 })()"""
 
 
-def _overflow_open(bridge, root):
+def overflow_open(bridge, root):
     """A real click on the overflow button."""
     x, y = (int(part) for part in _run(root, IN_PAGE, MORE_BUTTON).split(","))
     QTest.mouseClick(root, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(x, y))
@@ -148,7 +148,7 @@ CASES = {
     "typed date without focus": _dirty("dateDirty"),
     "tray menu": (_tray_menu_open, _tray_menu_close),
     "first load cancel question": _dialog(IN_FIRST_LOAD, "cancelDialog"),
-    "overflow menu": (_overflow_open, _escape),
+    "overflow menu": (overflow_open, _escape),
     **{name: _dialog(IN_PAGE, name) for name in PAGE_DIALOGS},
     "heldReleaseDialog": (_held_open, _dialog(IN_PAGE, "heldReleaseDialog")[1]),
     **{name: _dialog(IN_WINDOW, name) for name in WINDOW_DIALOGS},

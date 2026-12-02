@@ -355,6 +355,9 @@ QQC2.ScrollView {
                     text: qsTr("Load next holder")
                     icon.name: "go-down"
                     enabled: bridge.canLoadNext
+                    // Enter never loads (some themes click any button on Enter)
+                    Keys.onReturnPressed: event => event.accepted = true
+                    Keys.onEnterPressed: event => event.accepted = true
                     onClicked: bridge.loadNextHolder()
                 }
             }

@@ -155,6 +155,8 @@ Kirigami.Page {
         const repeat = event.isAutoRepeat;
         const typing = page.textHasFocus();
         if (repeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) return true;
+        // the strip's Enter just saved and gave the focus back: a double press must not also scan
+        if (enterQuiet.running && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) return true;
         if (event.key === Qt.Key_S) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.scan(); }
         else if (event.key === Qt.Key_E) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.ejectHolder(); }
         else if (event.key === Qt.Key_L) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.loadNextHolder(); }
@@ -162,7 +164,7 @@ Kirigami.Page {
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             // Enter on a focused button (Eject reached by Tab) is about that button
             const active = page.Window.window ? page.Window.window.activeFocusItem : null;
-            if (active && active.autoExclusive !== undefined && typeof active.toggle === "function")
+            if (active && active !== primaryButton && active.autoExclusive !== undefined && typeof active.toggle === "function")
                 return true;  // an AbstractButton (autoExclusive and toggle() are its own)
             if (active && typeof active.increase === "function")
                 return true;  // a slider ignores Enter, which must not become a scan
@@ -227,6 +229,11 @@ Kirigami.Page {
 
     Keys.priority: Keys.AfterItem
     Keys.onPressed: event => handleKey(event)
+
+    Timer {
+        id: enterQuiet
+        interval: Qt.styleHints.mouseDoubleClickInterval
+    }
 
     ConfirmDialog {
         id: reexportDialog
@@ -438,6 +445,10 @@ Kirigami.Page {
                     }
                     icon.name: "scanner"
                     highlighted: true
+                    // Space or a click acts on it; Enter goes to the page, which only scans or runs
+                    // Load & scan, whatever the button reads. A click must not leave Enter on it.
+                    focusPolicy: Qt.TabFocus
+                    enterInstead: event => page.handleKey(event)
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     Layout.minimumWidth: Math.max(page.toolbarFloor, Math.min(Math.ceil(implicitWidth), headerGrid.width - page.besideFirst(buttonGrid, buttonGrid.columns)))
@@ -665,6 +676,7 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
             onReviewFocusRequested: Qt.callLater(() => page.focusReview())
+            onEnterSaved: enterQuiet.restart()
         }
 
         RowLayout {
