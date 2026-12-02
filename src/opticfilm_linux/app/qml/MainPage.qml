@@ -198,7 +198,13 @@ Kirigami.Page {
         || workflowSettingsDialog.visible || trayMetaDialog.visible || sheet.menuOpen || overflowMenuOpen()
         || statusArea.firstLoadCancelOpen
         || (!!page.Window.window && page.Window.window.windowDialogOpen === true)
-    onOwnerEditingChanged: bridge.setEditing(ownerEditing)
+    onOwnerEditingChanged: {
+        bridge.setEditing(ownerEditing);
+        // a dialog, menu or field that took Enter has just closed and given the focus back: a second
+        // Enter of the same double press must not reach the page
+        if (!ownerEditing)
+            enterQuiet.restart();
+    }
     Component.onCompleted: bridge.setEditing(ownerEditing)
 
     function handleKey(event) {

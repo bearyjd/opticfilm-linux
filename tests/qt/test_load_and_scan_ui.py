@@ -454,6 +454,44 @@ def test_a_double_enter_in_the_description_does_not_scan(window, monkeypatch, ca
         log.clear()
 
 
+CONFIRM_DIALOGS = (
+    "reexportSelectionDialog",
+    "recoverDialog",
+    "rescanSelectionDialog",
+    "heldReleaseDialog",
+    "confirmScannerDialog",
+    "finishBoxDialog",
+)
+
+
+@pytest.mark.parametrize("can_scan", [True, False])
+@pytest.mark.parametrize("name", CONFIRM_DIALOGS)
+def test_a_second_enter_right_after_a_dialog_closes_does_not_scan(
+    window, monkeypatch, name, can_scan
+):
+    bridge, root, _scanner, _prefs = window()
+    bridge.setLoadAndScan(True)
+    log = _record(bridge, monkeypatch)
+    _force(bridge, can_scan=can_scan, can_load_and_scan=True, can_finish_box=True)
+    dialog = _item(root, name)
+    dialog.open()
+    _wait(bridge, lambda: dialog.property("opened"), label=name)
+    for key, modifiers in ENTERS:
+        _enter(root, key, modifiers=modifiers)  # answers the dialog (its focused Cancel)
+        _wait(bridge, lambda: not dialog.property("visible"), label=name + " closed")
+        _enter(root, key, modifiers=modifiers)  # the second half of a double press
+        assert log == []
+        _wait_out_double_enter()
+        _force(
+            bridge, can_scan=can_scan, can_load_and_scan=True, can_finish_box=True
+        )  # closing refreshed it
+        _enter(root, key, modifiers=modifiers)  # a later, separate press
+        assert log == ["scan" if can_scan else "load_and_scan"]
+        log.clear()
+        dialog.open()
+        _wait(bridge, lambda: dialog.property("opened"), label=name)
+
+
 # -- Enter on a focused button ---------------------------------------------------------------
 
 NO_GATES = {
