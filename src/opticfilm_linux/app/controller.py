@@ -52,6 +52,7 @@ from opticfilm_linux.app.state import (
     build_state,
 )
 from opticfilm_linux.app.status import CachedStatusScanner, StatusPoller
+from opticfilm_linux.app.switch_commands import SwitchCommands
 from opticfilm_linux.app.workflow_settings import WorkflowSettings
 from opticfilm_linux.batch.events import ScanFinished, SlideUpdated, TrayFailed, TrayStageChanged
 from opticfilm_linux.batch.manifest import ManifestFormatError
@@ -103,6 +104,7 @@ class Controller(
     ReviewCommands,
     ScanOpeningsCommands,
     SelectionCommands,
+    SwitchCommands,
     WorkflowSettings,
 ):
     def __init__(
@@ -147,6 +149,7 @@ class Controller(
         self._batch_session = 0
         self._attached: tuple[Attach, ...] = ()
         self._layout_commit: LayoutCommit | None = None
+        self._init_switch()
         self._locked_dir: Path | None = None
         self._closing = threading.Event()
         self._initialize_jobs()
@@ -157,6 +160,9 @@ class Controller(
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
+        self._follow_pending: int | None = None  # a ready tray no refresh has shown yet
+        self._editing = False  # the window: the owner is typing or has an editor open
+        self._follow_revision = 0  # moves of the view to a ready tray, this batch
         self._section_pending = False  # Finish box is reserved: tray rows select nothing
         self._section_closing = False  # a section is being closed: publish no refresh
         self._section_revision = 0  # grows with each closed section; older layouts are dropped
@@ -459,6 +465,9 @@ class Controller(
             self._latch_invalidated = True
             self._sync_holder_latch(session.scanner)
             self._selected = trays[0].number if trays else None
+            self._follow_pending = None
+            self._editing = False  # the new page says again what it is doing
+            self._follow_revision = 0  # an earlier batch's moves are not this one's
             self._selection = Selection()
             self._selection_order = order
             self._manifest = manifest
@@ -534,6 +543,7 @@ class Controller(
             "attached": self._attached,
             "locked_dir": self._locked_dir,
             "layout_commit": self._layout_commit,
+            **self._switch_history(),
         }
 
     # -- events and refresh --------------------------------------------------------------
@@ -584,10 +594,9 @@ class Controller(
     def _on_stage(self, number: int, stage: TrayStage) -> None:
         if stage is TrayStage.REVIEW:
             self._auto_due.add(number)
+            self._follow_ready_tray(number)
         if stage is TrayStage.SCANNING:
             self._scan_started = {**self._scan_started, number: self._clock()}
-            if self._selected is None:
-                self._selected = number  # show the first tray without making the owner click
         else:
             self._scan_started = {k: v for k, v in self._scan_started.items() if k != number}
         if stage is TrayStage.ENHANCING:
@@ -609,7 +618,7 @@ class Controller(
         session = self._session
         status, sequence = self._poll_status(session)
         with self._lock:
-            selected, revision = self._selected, self._section_revision  # before the manifest
+            chosen = self._view_choice()  # before the manifest, which then holds a pending tray
         manifest = session.store.snapshot() if session is not None else None
         tokens = self._preview_tokens(session, manifest)
         marker = self._load_scan_marker()  # storage: read outside the lock
@@ -621,14 +630,14 @@ class Controller(
             if session is not self._session:
                 return  # the batch changed while we polled; the next refresh will do
             self._update_holder_status(session, status, sequence)  # the poller keeps no history
-            stale = selected != self._selected or revision != self._section_revision
-            if stale or self._section_closing:
+            if chosen != self._view_choice() or self._section_closing:
                 return  # an old tray or section, or one half closed: publish no layout
             self._prune_selection(manifest)
+            self._show_pending_follow()  # the view moves only as it is published
             self._publish_state(
                 session=session,
                 manifest=manifest,
-                selected=selected,
+                selected=self._selected,
                 status=status,
                 tokens=tokens,
                 raw_pending=raw_pending,
@@ -680,6 +689,7 @@ class Controller(
         self._state = dataclasses.replace(
             self._state,
             undo_label=self._selection_undo_label(),
+            follow_revision=self._follow_revision,
             scan_openings=self._scan_openings,
             **self._history_fields(session),
         )

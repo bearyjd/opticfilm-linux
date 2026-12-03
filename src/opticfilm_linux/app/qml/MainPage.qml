@@ -51,8 +51,78 @@ Kirigami.Page {
     // and the least any fixed toolbar item may shrink to (they fill up to their natural width, so
     // they give way before the toolbar is starved).
     readonly property real toolbarFloor: Theme.controlHeight
-    readonly property real headerInset: width < 7 * toolbarFloor ? Theme.spacingSmall / 2 : Theme.spacing
-    readonly property string shortcutText: qsTr("Ctrl+A select all · Shift+click range · Space accept toggle · A accept · R reject · N needs look · [ ] rotate · M mirror · Ctrl+Z undo (outside text fields) · S scan · E eject · L load next holder · X export · F finish box · Enter load & scan (when switched on)")
+    // Every text the primary button can carry: the header is sized for the longest, so it does
+    // not reflow when the scanner state changes.
+    readonly property var primaryLabels: ({
+        loading: qsTr("Loading the holder…"), waiting: qsTr("Waiting for the scanner…"),
+        scanning: qsTr("Scanning…"), scan: qsTr("Scan"),
+        loadAndScan: qsTr("Holder latched – Load & scan"), loadNext: qsTr("Load next holder"),
+        firstLoad: qsTr("First load…"), restart: qsTr("Restart scanner…")
+    })
+    readonly property real usualInset: width < 7 * toolbarFloor ? Theme.spacingSmall / 2 : Theme.spacing
+    // Narrower gaps and edges, only when they are what makes the header fit one row, or the buttons
+    // keep their width on one line.
+    readonly property bool tightHeader: {
+        const usual = Theme.spacingSmall;
+        const tight = usual / 2;
+        const gains = need => need(usual) > width - 2 * usualInset && need(tight) <= width - 2 * tight;
+        return gains(oneRow) || gains(buttonLine);
+    }
+    readonly property real headerInset: tightHeader ? Theme.spacingSmall / 2 : usualInset
+    readonly property real buttonGap: tightHeader ? Theme.spacingSmall / 2 : Theme.spacingSmall
+    // The width the whole header needs on one row, the batch name at its narrowest.
+    function oneRow(gap) {
+        return narrowest(identityGrid) + gap + buttonLine(gap);
+    }
+    // The width one line of header buttons needs: the primary at its longest text, Next section and
+    // Finish box in full, the rest at their narrowest. It never reads an actual width.
+    function buttonLine(gap) {
+        let total = 0;
+        let shown = 0;
+        for (let i = 0; i < buttonGrid.children.length; i++) {
+            const item = buttonGrid.children[i];
+            if (!item.visible)
+                continue;
+            if (item === primaryButton)
+                total += buttonGrid.longestPrimary;
+            else if (item === nextSectionButton || item === finishBoxButton || item === switchCollectionButton)
+                total += Math.ceil(item.implicitWidth);
+            else
+                total += item.Layout.minimumWidth;
+            shown += 1;
+        }
+        return total + Math.max(0, shown - 1) * gap;
+    }
+    // The width a header grid needs to hold all its visible items, at their narrowest, on one line.
+    function narrowest(grid) {
+        let total = 0;
+        let shown = 0;
+        for (let i = 0; i < grid.children.length; i++) {
+            const item = grid.children[i];
+            if (item.visible) {
+                total += item.Layout.minimumWidth;
+                shown += 1;
+            }
+        }
+        return total + Math.max(0, shown - 1) * grid.columnSpacing;
+    }
+    // The width the other columns of a header grid take from its first item at their narrowest,
+    // gaps included. It never reads the first column, so that item's own minimum may use it.
+    function besideFirst(grid, columns) {
+        const widest = [];
+        let place = 0;
+        for (let i = 0; i < grid.children.length; i++) {
+            const item = grid.children[i];
+            if (!item.visible)
+                continue;
+            const column = place++ % columns;
+            if (column > 0)
+                widest[column] = Math.max(widest[column] || 0, item.Layout.minimumWidth);
+        }
+        return widest.reduce((total, width) => total + width + grid.columnSpacing, 0);
+    }
+
+    readonly property string shortcutText: qsTr("Ctrl+A select all · Shift+click range · Space accept toggle · A accept · R reject · N needs look · [ ] rotate · M mirror · Ctrl+Z undo (outside text fields) · S scan · E eject · L load next holder · X export · F finish box · Enter scan (or load & scan when switched on)")
 
     function focusReview() {
         const active = page.Window.window ? page.Window.window.activeFocusItem : null;
@@ -75,7 +145,8 @@ Kirigami.Page {
     }
 
     // S, E, L, X, F, Enter: the same gates as the buttons; a held key must not repeat a motor move.
-    // Enter is only Load & scan (never a plain scan or load); a dialog that is open takes it first.
+    // Enter presses Scan when Scan is the main button, else Load & scan when switched on (never a
+    // plain load or first load); a focused button and an open dialog take it first.
     function handleTrayKey(event) {
         const keys = [Qt.Key_S, Qt.Key_E, Qt.Key_L, Qt.Key_X, Qt.Key_F, Qt.Key_Return, Qt.Key_Enter];
         const modified = event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier);
@@ -84,6 +155,8 @@ Kirigami.Page {
         const repeat = event.isAutoRepeat;
         const typing = page.textHasFocus();
         if (repeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) return true;
+        // the strip's Enter just saved and gave the focus back: a double press must not also scan
+        if (enterQuiet.running && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) return true;
         if (event.key === Qt.Key_S) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.scan(); }
         else if (event.key === Qt.Key_E) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.ejectHolder(); }
         else if (event.key === Qt.Key_L) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.loadNextHolder(); }
@@ -91,9 +164,12 @@ Kirigami.Page {
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             // Enter on a focused button (Eject reached by Tab) is about that button
             const active = page.Window.window ? page.Window.window.activeFocusItem : null;
-            if (active && active.autoExclusive !== undefined && typeof active.toggle === "function")
+            if (active && active !== primaryButton && active.autoExclusive !== undefined && typeof active.toggle === "function")
                 return true;  // an AbstractButton (autoExclusive and toggle() are its own)
-            if (bridge.loadAndScanEnabled && bridge.canLoadAndScan) bridge.loadAndScan();
+            if (active && typeof active.increase === "function")
+                return true;  // a slider ignores Enter, which must not become a scan
+            if (bridge.canScan) { if (bridge.keyAllowed("S", repeat, typing)) bridge.scan(); }
+            else if (bridge.loadAndScanEnabled && bridge.canLoadAndScan) bridge.loadAndScan();
         }
         else if (bridge.keyAllowed(letter, repeat, typing)) finishBoxDialog.open();
         return true;
@@ -102,6 +178,37 @@ Kirigami.Page {
     function textHasFocus() {
         const active = page.Window.window ? page.Window.window.activeFocusItem : null;
         return !!active && (typeof active.cursorPosition === "number" || holdsFocus(metaStrip, active));
+    }
+
+    function overflowMenuOpen() {
+        // Kirigami keeps the menu on its overflow button, a child of the toolbar's layout
+        const items = overflowBar.contentItem.children;
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].menu && items[i].menu.visible)
+                return true;
+        }
+        return false;
+    }
+
+    // The view does not move by itself while the owner is typing or has an editor open.
+    readonly property bool ownerEditing: textHasFocus() || metaStrip.descriptionDirty || metaStrip.dateDirty
+        || reexportDialog.visible || recoverDialog.visible || rescanDialog.visible || heldReleaseDialog.visible
+        || confirmScannerDialog.visible || finishBoxDialog.visible || exportDialog.visible || emptyFramesDialog.visible
+        || freeSpaceDialog.visible || orientationDialog.visible || loadHelpDialog.visible
+        || workflowSettingsDialog.visible || trayMetaDialog.visible || sheet.menuOpen || overflowMenuOpen()
+        || statusArea.firstLoadCancelOpen
+        || (!!page.Window.window && page.Window.window.windowDialogOpen === true)
+    onOwnerEditingChanged: {
+        bridge.setEditing(ownerEditing);
+        // a dialog, menu or field that took Enter has just closed and given the focus back: a second
+        // Enter of the same double press must not reach the page
+        if (!ownerEditing)
+            enterQuiet.restart();
+    }
+    Component.onCompleted: {
+        bridge.setEditing(ownerEditing);
+        // a page swap (create, Back, open) took an Enter: its second press must not scan here
+        enterQuiet.restart();
     }
 
     function handleKey(event) {
@@ -132,6 +239,11 @@ Kirigami.Page {
 
     Keys.priority: Keys.AfterItem
     Keys.onPressed: event => handleKey(event)
+
+    Timer {
+        id: enterQuiet
+        interval: Qt.styleHints.mouseDoubleClickInterval
+    }
 
     ConfirmDialog {
         id: reexportDialog
@@ -180,6 +292,7 @@ Kirigami.Page {
             heldReleaseDialog.close();
             reexportDialog.close();
             recoverDialog.close();
+            bridge.setEditing(page.ownerEditing);  // an attach forgets what the window said
         }
         function onChanged() {
             if (heldReleaseDialog.tray !== bridge.heldTray)
@@ -262,159 +375,255 @@ Kirigami.Page {
     }
 
     header: QQC2.ToolBar {
-        RowLayout {
+        // The batch and box sit beside Scan only where one line holds them at their narrowest, the
+        // motor buttons in full and the rest at their narrowest; else they go above. A group too
+        // wide even for its own line wraps. The primary button names motor actions: it is cut only
+        // when its own line cannot hold it, and the batch name grows only into what is left over.
+        GridLayout {
+            id: headerGrid
             anchors.fill: parent
             anchors.leftMargin: page.headerInset
             anchors.rightMargin: page.headerInset
-            spacing: Theme.spacingSmall
+            columnSpacing: page.buttonGap
+            rowSpacing: Theme.spacingSmall / 2
+            columns: page.oneRow(page.buttonGap) <= width ? 2 : 1
 
-            PillButton {
-                objectName: "primaryActionButton"
-                text: bridge.scanPending ? (bridge.loadScanPhase === "loading" ? qsTr("Loading the holder…") : bridge.loadScanPhase === "waiting_ready" ? qsTr("Waiting for the scanner…") : qsTr("Scanning…")) : bridge.canScan ? qsTr("Scan") : bridge.canLoadAndScan ? qsTr("Holder latched – Load & scan") : bridge.canLoadNext ? qsTr("Load next holder") : bridge.canFirstLoad ? qsTr("First load…") : bridge.canConfirmScanner ? qsTr("Restart scanner…") : qsTr("Scan")
-                icon.name: "scanner"
-                highlighted: true
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
-                Layout.minimumWidth: page.toolbarFloor
-                enabled: bridge.canScan || bridge.canLoadAndScan || bridge.canLoadNext || bridge.canFirstLoad || bridge.canConfirmScanner
-                QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text !== ""
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                QQC2.ToolTip.text: bridge.canScan ? qsTr("Scan (S)") : bridge.canLoadAndScan ? qsTr("Only when the holder is seated and latched: load it, then scan it (Enter)") : bridge.canLoadNext ? qsTr("Load next holder (L)") : ""
-                onClicked: page.primaryAction()
+            // Where the next scan goes. The name gives way first; the box is never cut.
+            GridLayout {
+                id: identityGrid
+                columnSpacing: Theme.spacingSmall
+                rowSpacing: 0
+                columns: page.narrowest(identityGrid) <= headerGrid.width ? 2 : 1
+
+                QQC2.Label {
+                    objectName: "batchIdentity"
+                    text: bridge.collection !== "" ? bridge.collection : bridge.batchName
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    font.pixelSize: Theme.fontBody
+                    font.bold: true
+                    color: Theme.text
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Theme.gu * 6
+                    Layout.preferredWidth: Theme.gu * 6
+                    // Rounded up: a layout that rounds a fraction down would elide the whole name.
+                    Layout.maximumWidth: Math.max(Math.ceil(implicitWidth), Theme.gu * 6)
+                }
+                QQC2.Label {
+                    objectName: "batchBox"
+                    text: qsTr("Box %1").arg(bridge.box) + (bridge.collection !== "" ? qsTr(" · section %1").arg(bridge.section) : "")
+                    font.pixelSize: Theme.fontBody
+                    color: Theme.text
+                    Layout.minimumWidth: implicitWidth
+                }
             }
-            QQC2.Button {
-                objectName: "nextSectionButton"
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
-                Layout.minimumWidth: page.toolbarFloor
-                clip: true
-                text: qsTr("Next section")
-                visible: bridge.collection !== ""
-                enabled: bridge.canFinishBox
-                onClicked: bridge.finishBox(false)
-            }
-            QQC2.Button {
-                objectName: "finishBoxButton"
-                Layout.fillWidth: true
-                Layout.maximumWidth: implicitWidth
-                Layout.minimumWidth: page.toolbarFloor
-                clip: true
-                text: qsTr("Finish box")
-                visible: bridge.collection !== ""
-                enabled: bridge.canFinishBox
-                QQC2.ToolTip.visible: hovered
-                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                QQC2.ToolTip.text: qsTr("Finish box (F)")
-                onClicked: bridge.finishBox(true)
-            }
-            QQC2.Button {
-                id: trayToggle
-                objectName: "trayDrawerToggle"
-                Layout.fillWidth: true
-                // Below its full width it shrinks to the icon alone so it cannot starve the overflow button.
-                readonly property real fullWidth: traysProbe.implicitWidth
-                Layout.maximumWidth: fullWidth
-                Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
-                display: width < fullWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
-                clip: true
-                text: qsTr("Trays")
-                // Same button in text mode, hidden: its implicit width is the width the label needs.
-                QQC2.Button { id: traysProbe; visible: false; font: trayToggle.font; text: trayToggle.text; icon.name: trayToggle.icon.name }
-                icon.name: "view-list-details"
-                visible: page.compact
-                onClicked: trayDrawer.open()
-            }
-            QQC2.Button {
-                id: inspectorToggle
-                objectName: "inspectorDrawerToggle"
-                text: qsTr("Inspector (%1)").arg(inspector.count)
-                // Sized for a two-digit count so the toolbar does not jitter as the selection changes.
-                readonly property real stableWidth: inspectorProbe.implicitWidth
-                Layout.fillWidth: true
-                Layout.maximumWidth: stableWidth
-                // Below its stable width it shrinks to the icon alone (the count is still in its accessible name).
-                Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
-                display: width < stableWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
-                clip: true
-                QQC2.Button { id: inspectorProbe; visible: false; font: inspectorToggle.font; text: qsTr("Inspector (%1)").arg(99); icon.name: inspectorToggle.icon.name }
-                icon.name: "document-properties"
-                visible: !page.expanded
-                onClicked: inspectorDrawer.open()
-            }
-            Kirigami.ActionToolBar {
-                objectName: "secondaryActionToolBar"
-                Layout.fillWidth: true
-                // Leftover space only; never less than the overflow button, so "..." stays reachable.
-                Layout.preferredWidth: 0
-                Layout.minimumWidth: page.toolbarFloor
-                alignment: Qt.AlignRight
-                actions: [
-                    Kirigami.Action {
-                        objectName: "loadHelpButton"
-                        text: qsTr("How to load the scanner")
-                        icon.name: "help-contents"
-                        onTriggered: loadHelpDialog.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "acceptAllAction"
-                        text: qsTr("Accept all")
-                        icon.name: "dialog-ok-apply"
-                        enabled: !bridge.readonly && bridge.trays.rowCount() > 0
-                        onTriggered: bridge.acceptAll()
-                    },
-                    Kirigami.Action {
-                        objectName: "batchOrientationAction"
-                        text: qsTr("Batch orientation…")
-                        icon.name: "object-rotate-right"
-                        enabled: !bridge.readonly
-                        onTriggered: orientationDialog.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "exportAction"
-                        text: qsTr("Export…")
-                        tooltip: qsTr("Export (X)")
-                        icon.name: "document-export"
-                        enabled: !bridge.readonly && bridge.trays.rowCount() > 0
-                        onTriggered: exportDialog.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "freeSpaceAction"
-                        text: qsTr("Free disk space…")
-                        icon.name: "edit-clear-all"
-                        enabled: !bridge.readonly
-                        onTriggered: {
-                            bridge.requestFreeSpace();
-                            freeSpaceDialog.open();
-                        }
-                    },
-                    Kirigami.Action {
-                        objectName: "closeBatchAction"
-                        text: qsTr("Close batch")
-                        icon.name: "document-close"
-                        onTriggered: bridge.closeBatch()
-                    },
-                    Kirigami.Action {
-                        objectName: "themeAction"
-                        text: bridge.theme === "dark" ? qsTr("Theme: switch to Light") : qsTr("Theme: switch to Dark")
-                        icon.name: "preferences-desktop-theme"
-                        displayHint: Kirigami.DisplayHint.AlwaysHide
-                        onTriggered: bridge.setTheme(bridge.theme === "dark" ? "light" : "dark")
-                    },
-                    Kirigami.Action {
-                        objectName: "shortcutHelp"
-                        text: qsTr("Keyboard shortcuts…")
-                        icon.name: "input-keyboard"
-                        displayHint: Kirigami.DisplayHint.AlwaysHide
-                        onTriggered: shortcutsPopup.open()
-                    },
-                    Kirigami.Action {
-                        objectName: "workflowSettingsAction"
-                        text: qsTr("Workflow settings…")
-                        icon.name: "configure"
-                        displayHint: Kirigami.DisplayHint.AlwaysHide
-                        onTriggered: workflowSettingsDialog.open()
+            GridLayout {
+                id: buttonGrid
+                // False where even their own line is too narrow: Next section and Finish box then
+                // give way, and the primary button gets what is left.
+                readonly property bool holdsAll: page.buttonLine(page.buttonGap) <= headerGrid.width
+                readonly property real longestPrimary: {
+                    let widest = 0;
+                    for (let i = 0; i < primaryProbes.count; i++) {
+                        const probe = primaryProbes.itemAt(i);
+                        if (probe)
+                            widest = Math.max(widest, probe.implicitWidth);
                     }
-                ]
+                    return Math.ceil(widest);
+                }
+                columnSpacing: page.buttonGap
+                rowSpacing: Theme.spacingSmall / 2
+                columns: page.toolbarFloor + page.besideFirst(buttonGrid, children.length) <= headerGrid.width ? children.length : 3
+
+                PillButton {
+                    id: primaryButton
+                    objectName: "primaryActionButton"
+                    readonly property var labels: page.primaryLabels
+                    text: bridge.scanPending ? (bridge.loadScanPhase === "loading" ? labels.loading : bridge.loadScanPhase === "waiting_ready" ? labels.waiting : labels.scanning) : bridge.canScan ? labels.scan : bridge.canLoadAndScan ? labels.loadAndScan : bridge.canLoadNext ? labels.loadNext : bridge.canFirstLoad ? labels.firstLoad : bridge.canConfirmScanner ? labels.restart : labels.scan
+                    // The same button, hidden, once per text: their widest is what the header reserves.
+                    Repeater {
+                        id: primaryProbes
+                        model: Object.values(page.primaryLabels)
+                        PillButton {
+                            required property string modelData
+                            visible: false
+                            text: modelData
+                            font: primaryButton.font
+                            icon.name: primaryButton.icon.name
+                            highlighted: true
+                        }
+                    }
+                    icon.name: "scanner"
+                    highlighted: true
+                    // Space or a click acts on it; Enter goes to the page, which only scans or runs
+                    // Load & scan, whatever the button reads. A click must not leave Enter on it.
+                    focusPolicy: Qt.TabFocus
+                    enterInstead: event => page.handleKey(event)
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: Math.max(page.toolbarFloor, Math.min(Math.ceil(implicitWidth), headerGrid.width - page.besideFirst(buttonGrid, buttonGrid.columns)))
+                    enabled: bridge.canScan || bridge.canLoadAndScan || bridge.canLoadNext || bridge.canFirstLoad || bridge.canConfirmScanner
+                    QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text !== ""
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: bridge.canScan ? qsTr("Scan (S or Enter)") : bridge.canLoadAndScan ? qsTr("Only when the holder is seated and latched: load it, then scan it (Enter)") : bridge.canLoadNext ? qsTr("Load next holder (L)") : ""
+                    onClicked: page.primaryAction()
+                }
+                QQC2.Button {
+                    id: nextSectionButton
+                    objectName: "nextSectionButton"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: buttonGrid.holdsAll ? Math.ceil(implicitWidth) : page.toolbarFloor
+                    clip: true
+                    text: qsTr("Next section")
+                    visible: bridge.collection !== ""
+                    enabled: bridge.canFinishBox
+                    onClicked: bridge.finishBox(false)
+                }
+                QQC2.Button {
+                    id: finishBoxButton
+                    objectName: "finishBoxButton"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: buttonGrid.holdsAll ? Math.ceil(implicitWidth) : page.toolbarFloor
+                    clip: true
+                    text: qsTr("Finish box")
+                    visible: bridge.collection !== ""
+                    enabled: bridge.canFinishBox
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: qsTr("Finish box (F)")
+                    onClicked: bridge.finishBox(true)
+                }
+                QQC2.Button {
+                    id: switchCollectionButton
+                    objectName: "switchCollectionButton"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                    Layout.minimumWidth: buttonGrid.holdsAll ? Math.ceil(implicitWidth) : page.toolbarFloor
+                    clip: true
+                    text: qsTr("Switch collection…")
+                    // Where the header has the room; the action in the overflow menu is always there
+                    visible: bridge.collection !== "" && page.expanded
+                    onClicked: bridge.switchCollection()
+                }
+                QQC2.Button {
+                    id: trayToggle
+                    objectName: "trayDrawerToggle"
+                    Layout.fillWidth: true
+                    // Below its full width it shrinks to the icon alone so it cannot starve the overflow button.
+                    readonly property real fullWidth: traysProbe.implicitWidth
+                    Layout.maximumWidth: fullWidth
+                    Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
+                    display: width < fullWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+                    clip: true
+                    text: qsTr("Trays")
+                    // Same button in text mode, hidden: its implicit width is the width the label needs.
+                    QQC2.Button { id: traysProbe; visible: false; font: trayToggle.font; text: trayToggle.text; icon.name: trayToggle.icon.name }
+                    icon.name: "view-list-details"
+                    visible: page.compact
+                    onClicked: trayDrawer.open()
+                }
+                QQC2.Button {
+                    id: inspectorToggle
+                    objectName: "inspectorDrawerToggle"
+                    text: qsTr("Inspector (%1)").arg(inspector.count)
+                    // Sized for a two-digit count so the toolbar does not jitter as the selection changes.
+                    readonly property real stableWidth: inspectorProbe.implicitWidth
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: stableWidth
+                    // Below its stable width it shrinks to the icon alone (the count is still in its accessible name).
+                    Layout.minimumWidth: Math.max(page.toolbarFloor, Math.ceil(leftPadding + rightPadding + Math.max(icon.width, Theme.iconMedium)))
+                    display: width < stableWidth ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+                    clip: true
+                    QQC2.Button { id: inspectorProbe; visible: false; font: inspectorToggle.font; text: qsTr("Inspector (%1)").arg(99); icon.name: inspectorToggle.icon.name }
+                    icon.name: "document-properties"
+                    visible: !page.expanded
+                    onClicked: inspectorDrawer.open()
+                }
+                Kirigami.ActionToolBar {
+                    id: overflowBar
+                    objectName: "secondaryActionToolBar"
+                    Layout.fillWidth: true
+                    // Leftover space only; never less than the overflow button, so "..." stays reachable.
+                    Layout.preferredWidth: 0
+                    Layout.minimumWidth: page.toolbarFloor
+                    alignment: Qt.AlignRight
+                    actions: [
+                        Kirigami.Action {
+                            objectName: "loadHelpButton"
+                            text: qsTr("How to load the scanner")
+                            icon.name: "help-contents"
+                            onTriggered: loadHelpDialog.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "acceptAllAction"
+                            text: qsTr("Accept all")
+                            icon.name: "dialog-ok-apply"
+                            enabled: !bridge.readonly && bridge.trays.rowCount() > 0
+                            onTriggered: bridge.acceptAll()
+                        },
+                        Kirigami.Action {
+                            objectName: "batchOrientationAction"
+                            text: qsTr("Batch orientation…")
+                            icon.name: "object-rotate-right"
+                            enabled: !bridge.readonly
+                            onTriggered: orientationDialog.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "exportAction"
+                            text: qsTr("Export…")
+                            tooltip: qsTr("Export (X)")
+                            icon.name: "document-export"
+                            enabled: !bridge.readonly && bridge.trays.rowCount() > 0
+                            onTriggered: exportDialog.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "freeSpaceAction"
+                            text: qsTr("Free disk space…")
+                            icon.name: "edit-clear-all"
+                            enabled: !bridge.readonly
+                            onTriggered: {
+                                bridge.requestFreeSpace();
+                                freeSpaceDialog.open();
+                            }
+                        },
+                        Kirigami.Action {
+                            objectName: "closeBatchAction"
+                            text: qsTr("Close batch")
+                            icon.name: "document-close"
+                            onTriggered: bridge.closeBatch()
+                        },
+                        Kirigami.Action {
+                            objectName: "themeAction"
+                            text: bridge.theme === "dark" ? qsTr("Theme: switch to Light") : qsTr("Theme: switch to Dark")
+                            icon.name: "preferences-desktop-theme"
+                            displayHint: Kirigami.DisplayHint.AlwaysHide
+                            onTriggered: bridge.setTheme(bridge.theme === "dark" ? "light" : "dark")
+                        },
+                        Kirigami.Action {
+                            objectName: "shortcutHelp"
+                            text: qsTr("Keyboard shortcuts…")
+                            icon.name: "input-keyboard"
+                            displayHint: Kirigami.DisplayHint.AlwaysHide
+                            onTriggered: shortcutsPopup.open()
+                        },
+                        Kirigami.Action {
+                            objectName: "workflowSettingsAction"
+                            text: qsTr("Workflow settings…")
+                            icon.name: "configure"
+                            displayHint: Kirigami.DisplayHint.AlwaysHide
+                            onTriggered: workflowSettingsDialog.open()
+                        },
+                        // Last, so the menu rows the layout tests reach (theme, shortcuts) keep their place
+                        Kirigami.Action {
+                            objectName: "switchCollectionAction"
+                            text: qsTr("Switch collection…")
+                            icon.name: "document-new"
+                            onTriggered: bridge.switchCollection()
+                        }
+                    ]
+                }
             }
         }
     }
@@ -496,6 +705,7 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
             onReviewFocusRequested: Qt.callLater(() => page.focusReview())
+            onEnterSaved: enterQuiet.restart()
         }
 
         RowLayout {

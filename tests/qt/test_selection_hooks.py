@@ -126,6 +126,14 @@ def test_filter_and_review_slots_forward_to_bulk_commands(bridge):
     ]
 
 
+def test_editing_slot_and_follow_revision(bridge):
+    bridge.setEditing(True)
+    bridge.setEditing(False)
+    assert bridge._controller.method_calls == [call.set_editing(True), call.set_editing(False)]
+    bridge._state = dataclasses.replace(EMPTY_STATE, follow_revision=3)
+    assert bridge.property("followRevision") == 3
+
+
 def test_metadata_slots_forward_blank_inherit_and_scope(bridge):
     for slot, args in (
         ("setSelectionMeta", ("description", "Lake")),

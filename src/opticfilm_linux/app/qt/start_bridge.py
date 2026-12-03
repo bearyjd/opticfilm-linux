@@ -4,22 +4,62 @@ import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QUrl, Slot
+from PySide6.QtCore import Property, QUrl, Signal, Slot
 
-from opticfilm_linux.app.prefs import batch_subfolder, last_writable_record
-from opticfilm_linux.app.qt.selection import SelectionBridge
+from opticfilm_linux.app.prefs import batch_subfolder, last_writable, last_writable_record
+from opticfilm_linux.app.qt import form_checks
+from opticfilm_linux.app.qt.destination import DestinationCheck
+from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
 from opticfilm_linux.batch.batch_name import guess_batch_name
 from opticfilm_linux.batch.guess import guess_batch
 from opticfilm_linux.batch.metadata import EstimatedDate
 from opticfilm_linux.batch.slots import slot_orientations
 
 
-class StartBridge(SelectionBridge):
-    """Mixin base of Bridge: needs its _controller, _destination, _pending and _prefs."""
+def _form_slots(rotations: list[int] | None, mirrors: list[bool] | None):
+    """The slot rows' turns and mirrors, slot 1 first, as the batch's canonical slots."""
+    turned = {i: int(r) for i, r in enumerate(rotations or (), start=1)}
+    return slot_orientations(turned, [i for i, m in enumerate(mirrors or (), start=1) if m])
+
+
+class StartBridge(SwitchBridge):
+    """Mixin base of Bridge: needs its _controller, _demo_dpi, _destination, _pending and _prefs."""
+
+    prefillParentChanged = Signal()  # noqa: N815
+    nameTakenProblemChanged = Signal()  # noqa: N815
+    prefillParent = Property(  # noqa: N815
+        str, lambda self: self._parent_check.problem, notify=prefillParentChanged
+    )
+    nameTakenProblem = Property(  # noqa: N815
+        str, lambda self: self._name_check.problem, notify=nameTakenProblemChanged
+    )
+
+    def _start_form_checks(self) -> None:
+        self._parent_check = DestinationCheck(self, probe=form_checks.prefill_parent, pending="")
+        self._parent_check.changed.connect(self.prefillParentChanged)
+        self._name_check = DestinationCheck(self, probe=form_checks.name_taken, pending="")
+        self._name_check.changed.connect(self.nameTakenProblemChanged)
+
+    def _close_form_checks(self) -> None:
+        self._parent_check.close()
+        self._name_check.close()
+
+    @Slot()
+    def requestParentPrefill(self) -> None:  # noqa: N802
+        """Ask where a new batch could go; the answer arrives in ``prefillParent``.
+
+        Demo mode offers nothing: its fake scans must not land beside real batches."""
+        self._parent_check.request(None if self._demo_dpi else last_writable(self._prefs))
+
+    @Slot(str, str)
+    def checkBatchName(self, parent_url: str, name: str) -> None:  # noqa: N802
+        """Ask whether the name is taken; the answer arrives in ``nameTakenProblem``."""
+        self._name_check.request(QUrl(parent_url).toLocalFile(), name)
 
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802
         """Open the batch last opened for writing again; with none remembered, do nothing."""
+        self._drop_scan_intent()
         record = last_writable_record(self._prefs)
         if record is None:
             return
@@ -42,7 +82,9 @@ class StartBridge(SelectionBridge):
             problem = "Choose a local export folder for automatic export."
         elif not parent.isLocalFile() or not name.strip():
             problem = "Choose a batch folder and enter a batch name."
-        self._destination.request(parent.toLocalFile(), name, destination.toLocalFile(), problem)
+        self._destination.request(
+            parent.toLocalFile(), name, destination.toLocalFile(), problem=problem
+        )
 
     @Slot(str, str, str, str, int)
     @Slot(str, str, str, str, int, int)
@@ -174,11 +216,10 @@ class StartBridge(SelectionBridge):
         description: str = "",
     ) -> None:
         """``slot_rotations`` and ``slot_mirrors`` are per holder slot, slot 1 first."""
-        rotations = {i: int(r) for i, r in enumerate(slot_rotations or (), start=1)}
-        mirrored = [i for i, m in enumerate(slot_mirrors or (), start=1) if m]
+        if self._create_running():
+            return
         folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), name)
-        self._pending.clear()
-        self._controller.new_batch(
+        ticket = self._controller.new_batch(
             folder,
             name.strip() or folder.name,
             album,
@@ -186,7 +227,7 @@ class StartBridge(SelectionBridge):
             dpi,
             rotation,
             mirror,
-            slot_orientations(rotations, mirrored),
+            _form_slots(slot_rotations, slot_mirrors),
             export_dir=QUrl(export_dir).toLocalFile() or export_dir,
             export_format=export_format,  # type: ignore[arg-type]
             jpeg_size=jpeg_size,  # type: ignore[arg-type]
@@ -197,7 +238,9 @@ class StartBridge(SelectionBridge):
             section=section,
             section_size=section_size,
             description=description,
+            base=self._switch_base(),
         )
+        self._create_started(ticket)
 
     @Slot(str, result="QVariantMap")
     def guessBatch(self, text: str) -> dict[str, Any]:  # noqa: N802
