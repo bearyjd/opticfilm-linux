@@ -200,8 +200,13 @@ def _hold_worker(rig):
     return gate.set
 
 
+def _scan_while_unanswered(bridge, rig):
+    bridge.scan()
+    rig.drain_commands()  # refused on the worker before the answer is released, not after
+
+
 STAYING = {
-    "scan": (lambda b, rig: b.scan(), 0),  # the scanner has not answered: refused
+    "scan": (_scan_while_unanswered, 0),  # the scanner has not answered: refused
     "rescan": (lambda b, rig: b.rescan(1), 0),
     "loadAndScan": (lambda b, rig: b.loadAndScan(), 0),
     "loadNextHolder": (lambda b, rig: b.loadNextHolder(), 0),

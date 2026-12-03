@@ -80,6 +80,13 @@ class Rig:
     def wait(self, condition) -> None:
         smoke._wait(self.bridge, condition)
 
+    def drain_commands(self) -> None:
+        """Wait until the command worker has run everything queued so far.
+
+        A click is judged on the worker, against the status cached at that moment: a test that
+        releases the scanner's answer straight after a click races the worker for that read."""
+        self.controller._command.submit(lambda: None).result(timeout=30)
+
     def settle(self, seconds=0.6) -> None:
         """Keep polling a moment: whatever would still happen, has."""
         end = time.monotonic() + seconds
