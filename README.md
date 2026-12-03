@@ -192,9 +192,14 @@ is ready, keep loading trays, and review the results as they arrive or all at th
 - **Accept all**, **Export** (16-bit TIFF, 8-bit PNG or JPEG, with progress and cancel) and an
   explicit **Free disk space** dialog that says what it removes before it does.
 - Nothing is lost on a crash or a closed window. At start the app reopens, for writing, the
-  batch last opened for writing (not in demo mode, `--fake`). **Close batch** (in the toolbar,
-  or its overflow menu when the window is narrow) returns to the start page, to open or create
-  another collection.
+  batch last opened for writing (not in demo mode, `--fake`). **Close batch** (only in the
+  overflow menu) returns to the start page, to open or create another batch.
+- The header names the collection (the batch name when it has none) and shows its box, with the
+  section when there is a collection. The view follows the latest tray that becomes ready to
+  review: it moves forward only, on the next refresh, and not while you are typing, have a
+  slide or tray selected or a dialog or menu open; a move you are overtaken on is not replayed.
+- **Switch collection…** (header, or the overflow menu) closes the open batch and opens the
+  new-batch form for the next collection, see below.
 - Only one window writes to a batch. A second window that finds it held stays on the start page
   and says so; it opens the batch only if you choose **Open read-only**.
 - Optional: a systemd user service keeps the front-panel Eject button working with the app
@@ -217,7 +222,7 @@ banner (not for a held key, a read-only batch or a text field). **Keyboard short
 | `L` | Load next holder |
 | `X` | Open the Export dialog (it never exports by itself) |
 | `F` | Ask to finish the box (a confirm dialog opens with **Cancel** focused, so Enter or Space cannot finish it) |
-| `Enter` | **Load & scan** only, and only when that setting is on; never a plain scan or load |
+| `Enter` | **Scan** when Scan is the main button; **Load & scan** when that is the main button and the setting is on; never a plain load or a first load. A held Enter does not repeat, and Enter is ignored for about a double-click interval after a field saves, a dialog or menu closes or the page changes |
 
 **Workflow settings…** (overflow menu) holds four switches, saved between runs and all off on a
 fresh profile: export automatically in new batches (only the starting choice for a new batch;
@@ -232,7 +237,7 @@ applies to a scan only if it was on when that scan started and is still on when 
 
 **Load & scan** is for the moment after an eject this app saw finish (a manual Eject or an
 automatic eject):  you swap the holder, seat it
-and check that it is latched, then press **Holder latched – Load & scan** (or Enter). That press
+and check that it is latched, then press **Holder latched – Load & scan** (or Enter when that is the main button). That press
 is your confirmation. The app loads the holder once, waits up to 30 s for the scanner to report
 ready, then scans; it never retries a load. If the load fails or the scanner is not ready in
 time, nothing is scanned and the window says so ("Check the holder by hand, then use the manual
@@ -242,6 +247,27 @@ has not been run on the scanner: the supervised hardware check has not been done
 keeps it off by default until that check has passed twice; nothing in the app prevents switching
 it on, so do not enable it before then. `OPTICFILM_LOAD_AND_SCAN` set to anything that is not an on/off
 value counts as off and locks the switch.
+
+### Switch collection
+
+**Switch collection…** (header, or the overflow menu) closes the open batch and opens the
+new-batch form for the next collection. The old batch stays on disk, unchanged. The form starts
+with Collection, Album, Name, Description, notes and date empty, Box 1 and Section a, and
+the Name follows the Collection until you type one. It keeps the batch's folder, slides per
+section, resolution, turn and mirror (also per holder slot), export folder, format and size,
+automatic export and keep-raw choice. **Back to** *name* returns to the old batch, in the mode it
+had (a read-only batch comes back read-only). The main button reads **Scan** only when a holder
+was loaded and the scanner was ready as the batch closed; then it creates the batch and scans
+once, and Enter on it does neither. Otherwise it reads **Create batch**, which never scans. In
+demo mode the folder stays empty (choose one) and the resolution is the demo's.
+
+### New batch form
+
+The **Folder** starts as the folder holding the last batch you opened for writing, only while
+that batch is still there; it stays empty in demo mode. Collection, Album, Section, slides per
+section and Box also start from your previous batch. If a batch of the chosen name already
+exists in the folder, the form says so under the Name and **Create batch** stays off until you
+change it.
 
 ```sh
 opticfilm --fake demo-sweep      # demo mode: runs on the fake scanner, no hardware needed

@@ -79,7 +79,7 @@ Grandma's camera`, `Christmas 1983 - Dec` or `wedding, 6/1979`. A suggestion app
 **Use suggestion** (or Ctrl+Enter in the box) fills the Description with your words and the
 Date with the suggested year or year and month. It only fills fields you left empty; to
 overwrite something you typed, use the separate **Replace my description** or **Replace my
-date** button. Nothing is saved until you press Create batch, and you can edit every field.
+date** button. Nothing is saved until you press Create batch (on the **Switch collection** form the button can read **Scan**, which creates the batch and scans once), and you can edit every field.
 
 The card also starts with guesses, all editable and never over something you typed: Collection,
 Album, Section and Slides per section come from your previous batch, and Box is the previous
@@ -180,7 +180,7 @@ hands-free tray with these defaults has not been run on the scanner.
   does not retry if the scan failed, the driver exited with an error, the batch is closing or the
   scanner state is unknown. It has **not** been run on the scanner, supervised or not
   (stays off until rungs H5, H7 and H8 of the [hardware ladder](hardware-checklist.md#hardware-ladder-for-off-by-default-switches) have passed twice).
-- **Load & scan** (one press, or Enter, after an eject the app saw finish) is off by default and has not been run on the scanner; its supervised
+- **Load & scan** (one press, or Enter when that is the main button, after an eject the app saw finish) is off by default and has not been run on the scanner; its supervised
   hardware check has not been done; the project keeps it off by default until that has passed
   twice, and nothing in the app prevents switching it on, so do not enable it before then. See the README
   section "Keyboard and workflow settings".
@@ -199,6 +199,7 @@ nobody has used them on the scanner yet):
 | `L` | Load next holder |
 | `X` | Open Export (it never exports by itself) |
 | `F` | Ask to finish the box (confirm dialog, **Cancel** focused) |
+| `Enter` | Scan when Scan is the main button; Load & scan when that is the main button and the setting is on; never a plain load |
 
 They never skip the latch confirmation, the raw-free approval, the empty-frame confirmation or any
 confirm dialog, and do not switch on automatic eject or Load & scan.
