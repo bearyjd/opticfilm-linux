@@ -45,7 +45,7 @@ class Script(FakeScanner):
 
 
 class Rig:
-    def __init__(self, sweep_dir, prefs, **settings) -> None:
+    def __init__(self, sweep_dir, prefs, demo_dpi=None, **settings) -> None:
         self.sweep_dir, self.prefs = sweep_dir, prefs
         self.gate = threading.Event()
         self.gate.set()
@@ -56,7 +56,7 @@ class Rig:
         self.controller = Controller(
             self._build, clock=self.clock, reopen_prefs=lambda: prefs, **settings
         )
-        self.bridge = Bridge(self.controller, prefs, clock=self.clock)
+        self.bridge = Bridge(self.controller, prefs, clock=self.clock, demo_dpi=demo_dpi)
         provider = PreviewProvider(lambda n, p, k: self.controller.preview_path(n, p, k))
         self.engine, warnings = create_engine(self.bridge, provider, size=(1220, 780))
         assert self.engine.rootObjects(), warnings

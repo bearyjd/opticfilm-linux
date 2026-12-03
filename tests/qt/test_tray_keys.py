@@ -11,7 +11,7 @@ pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, Qt, QUrl  # noqa: E402
-from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtGui import QGuiApplication, QKeyEvent  # noqa: E402
 from PySide6.QtQuick import QQuickItem  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from test_qt_smoke import _wait, qapp  # noqa: E402, F401
@@ -73,7 +73,8 @@ def tray(qapp, sweep600_dir, tmp_path, monkeypatch):
     root = engine.rootObjects()[0]
     page = root.findChild(QQuickItem, "mainPage")
     page.forceActiveFocus()
-    QTest.qWait(100)
+    # a new page ignores Enter for a double-click interval
+    QTest.qWait(QGuiApplication.styleHints().mouseDoubleClickInterval() + 100)
     yield bridge, root, calls, warnings
     assert warnings == []
     bridge.shutdown()

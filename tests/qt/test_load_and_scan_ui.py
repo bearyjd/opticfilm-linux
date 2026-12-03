@@ -103,7 +103,7 @@ def window(qapp, sweep600_dir, tmp_path, monkeypatch):
         _wait(bridge, lambda: bridge.hasBatch and bridge.canScan)
         root = engine.rootObjects()[0]
         root.findChild(QQuickItem, "mainPage").forceActiveFocus()
-        QTest.qWait(50)
+        _wait_out_double_enter()  # a new page ignores Enter for a double-click interval
         return bridge, root, scanner, prefs
 
     yield build

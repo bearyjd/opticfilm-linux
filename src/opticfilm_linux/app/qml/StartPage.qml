@@ -15,8 +15,11 @@ Kirigami.ScrollablePage {
     readonly property bool switching: carry.path !== undefined
     // Fixed for the form's life: the start page has no scanner session to ask again
     readonly property bool showsScan: switching && carry.scanReady === true
+    // Demo mode keeps its fake scans away from real batches: no carried folder, the demo resolution
+    readonly property bool carriesFolder: switching && bridge.demoDpi === 0
+    readonly property int startDpi: carriesFolder ? carry.dpi : bridge.defaultDpi
     // A resolution the five choices do not hold is added, not lost
-    readonly property var dpiOptions: switching && bridge.dpiChoices.indexOf(carry.dpi) < 0 ? bridge.dpiChoices.concat([carry.dpi]) : bridge.dpiChoices
+    readonly property var dpiOptions: bridge.dpiChoices.indexOf(startDpi) < 0 ? bridge.dpiChoices.concat([startDpi]) : bridge.dpiChoices
     // The turn and mirror a holder slot row starts with
     function slotCarry(position) {
         const entry = switching ? carry.slots.find(slot => slot.position === position) : undefined;
@@ -103,9 +106,9 @@ Kirigami.ScrollablePage {
     onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
         exportFolder = switching ? carry.exportFolder : bridge.lastExportFolder;
-        if (switching)
+        if (carriesFolder)
             parentFolder = carry.parent;
-        else
+        else if (!switching)
             prefillFromLastBatch();
         formReady = true;
         bridge.checkBatchName(...batchNameInputs); // drops the answer about an earlier form
@@ -382,7 +385,7 @@ Kirigami.ScrollablePage {
                     textRole: "value"
                     valueRole: "value"
                     enabled: bridge.demoDpi === 0
-                    Component.onCompleted: currentIndex = Math.max(0, page.dpiOptions.indexOf(page.switching ? page.carry.dpi : bridge.defaultDpi))
+                    Component.onCompleted: currentIndex = Math.max(0, page.dpiOptions.indexOf(page.startDpi))
                 }
                 RowLayout {
                     Kirigami.FormData.label: qsTr("Export folder:")
@@ -540,7 +543,7 @@ Kirigami.ScrollablePage {
                     objectName: "switchNotReady"
                     visible: page.switching && !page.showsScan
                     font.pixelSize: Theme.fontBody
-                    text: qsTr("Creates the batch. The scanner is not ready, so nothing is scanned.")
+                    text: page.carry.readonly === true ? qsTr("Creates the batch.") : qsTr("Creates the batch. The scanner is not ready, so nothing is scanned.")
                     color: Theme.muted
                     wrapMode: Text.WordWrap
                     Layout.maximumWidth: Theme.gu * 24

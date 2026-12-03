@@ -205,7 +205,11 @@ Kirigami.Page {
         if (!ownerEditing)
             enterQuiet.restart();
     }
-    Component.onCompleted: bridge.setEditing(ownerEditing)
+    Component.onCompleted: {
+        bridge.setEditing(ownerEditing);
+        // a page swap (create, Back, open) took an Enter: its second press must not scan here
+        enterQuiet.restart();
+    }
 
     function handleKey(event) {
         if (page.textHasFocus()) return;  // keys typed into a text field or the strip

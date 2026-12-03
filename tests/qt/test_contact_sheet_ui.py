@@ -11,7 +11,7 @@ pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QCoreApplication, QMetaObject, QObject, QPointF, Qt, QUrl
-from PySide6.QtGui import QAccessible
+from PySide6.QtGui import QAccessible, QGuiApplication
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtTest import QTest
 from shiboken6 import isValid
@@ -327,6 +327,7 @@ def test_bare_enter_dispatches_only_scan(sheet_window, monkeypatch, key):
     for name in ("scan", "load_and_scan", "load_next_holder", "first_load", "eject_holder"):
         monkeypatch.setattr(bridge._controller, name, lambda name=name: log.append(name))
     root.findChild(QQuickItem, "mainPage").forceActiveFocus()
+    QTest.qWait(QGuiApplication.styleHints().mouseDoubleClickInterval() + 100)  # a new page waits
     QTest.keyClick(root, key)
     QCoreApplication.processEvents()
     assert log == ["scan"]
