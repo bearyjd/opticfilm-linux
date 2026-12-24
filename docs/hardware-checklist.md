@@ -58,6 +58,8 @@ Standing rules for every rung:
 - Keep each trace in `.omc/hw/skip-eject-<date>/rN/`.
 - "Passed" for a rung that gates a default means it passed twice, on separate sessions.
 - Run H7 last: it ends with the power-cycle procedure above.
+- Never test an unseated holder with a motor move. The app cannot tell seated from present.
+- The order for a whole session is in [HARDWARE-SESSIONS.md](HARDWARE-SESSIONS.md).
 
 | Rung | Command / action | Pass | Purpose |
 |---|---|---|---|
@@ -71,6 +73,9 @@ Standing rules for every rung:
 | H6 | Only if the driver's own `scan --eject` is wanted: CLI `scan --slides 1-4 --dpi 600 --ir --eject` | prints `ejected (eject move completed...)`; record whether `eject NOT run` appears | evidence for the driver eject |
 | H7 | App, AUTO_EJECT on, press Stop during frame 2 | NO eject; tray FAILED/interrupted; marker set; then the power-cycle procedure | an abort never ejects |
 | H8 | 7200 dpi, app, SKIP_EMPTY "3 slides" plus AUTO_EJECT, hands-free with auto export | about 640 s scan, eject, JPEGs 001-003, raw freed after verification | production shape |
+| H9 | App, Load & scan on, right after an eject the app saw finish: swap, seat and check the holder by hand, then press **Holder latched – Load & scan** once | one load, one scan, no second press; write down the seconds from the load ending to READY (the limit is 30 s) | one press per holder |
+| H10 | App just started, Load & scan on, holder out, no eject seen by this app run. Look only, press nothing | the main button does not offer Load & scan | refusal without a known eject; no motor move |
+| H11 | As H9, but choose Close batch while the window says "Loading the holder…" | the load finishes, nothing is scanned, the window says the holder was loaded, not scanned; a second Close closes the batch | a stop during the load never scans |
 
 ### Which rungs unlock which switch
 
@@ -79,7 +84,7 @@ Standing rules for every rung:
 | `OPTICFILM_SKIP_EMPTY` (openings 1..N) | H0, H1, H1b, H4 |
 | `OPTICFILM_SKIP_GAPS` (any set of openings; needs SKIP_EMPTY) | the SKIP_EMPTY rungs, plus H2 and H3 |
 | `OPTICFILM_AUTO_EJECT` | H5, H7 and H8, each passed twice (H8 also uses SKIP_EMPTY) |
-| `OPTICFILM_LOAD_AND_SCAN` / "Load & scan" | no rung written yet; it relies on the eject, so at least H5, plus a supervised one-press load-and-scan run to be added to this ladder |
+| `OPTICFILM_LOAD_AND_SCAN` / "Load & scan" | H5 first (passed twice), then H9, H10 and H11, each passed twice |
 
 The owner then decides the defaults. The first one to turn on would be `OPTICFILM_AUTO_EJECT`.
 
