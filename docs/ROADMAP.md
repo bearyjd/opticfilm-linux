@@ -36,7 +36,7 @@ stored archive on Linux. Do that before adding photo-editing features.
 | # | Item | Why | Effort | Scanner |
 |---|---|---|---|---|
 | 1 | **Finish few-click stage 1** (#171): follow the newest ready tray, Enter to scan, Switch collection | Already built; every holder benefits | S | A short check |
-| 2 | **Run the hardware ladder**: skip empty openings, then automatic eject. Write and run the missing rungs for Load & scan | Three finished features are unusable until this is done. An empty opening cost about 85 s in the one tray measured | M | **Yes**, two sessions or more |
+| 2 | **Run the hardware ladder**: skip empty openings, then automatic eject. Then the Load & scan rungs (H9 to H11). Order: [session checklist](HARDWARE-SESSIONS.md) | Three finished features are unusable until this is done. An empty opening cost about 85 s in the one tray measured | M | **Yes**, two sessions; a third for Load & scan |
 | 3 | **Label while scanning** ([design](superpowers/specs/2026-11-28-few-click-scanning-design.md), item 7) | Owner request; uses the waiting time | M | No |
 | 4 | **Re-scan one slide** | Today only a whole tray can be re-scanned, and not once it is exported with its raw scans kept, or its section is closed | M | **Yes**, for single openings (rungs H2 and H3) |
 
@@ -109,8 +109,9 @@ be proved complete.
 1. **Is this for your collection first, or for other users soon?** The approved order puts yours
    first. If other users come soon, the Flatpak and a second tester's scanner move up to "Next".
 2. **When can the ladder sessions happen?** Item 2 gates the largest saving in clicks.
-3. **Is an opt-in export of standard fields fine with heirloom**, or should heirloom stay the only
-   writer? If so, item 5 shrinks to TIFF support for our own fields.
+3. **Decided 2026-12-24: standard caption and date fields may be written, as an opt-in that is off
+   by default.** Heirloom fills only empty fields, so it will leave these alone in such exports. The
+   option's text must say so.
 
 ## Rules that stay in force
 
