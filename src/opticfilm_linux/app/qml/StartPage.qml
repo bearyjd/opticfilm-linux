@@ -28,8 +28,50 @@ Kirigami.ScrollablePage {
             mirror: false
         };
     }
+    // Quick path: a base directory picked once, one description, one click (app/quick_batch.py).
+    // Without a base directory, which includes demo mode, the form is the full one as before.
+    readonly property url libraryFolder: bridge.libraryFolder
+    readonly property bool quick: libraryFolder.toString() !== ""
+    readonly property bool showAll: !quick || moreOptionsBox.checked
+    // Where a create would put things; pure, the bridge reads no disk for it. Always a full map:
+    // without a base directory every path is "" and the problem says so
+    readonly property var plan: bridge.planBatch(libraryFolder.toString(), bridge.workFolder, nameField.text, boxFoldersBox.checked)
+    // The batch folder's parent and the export folder a create uses, on either path
+    readonly property string batchParent: quick ? plan.batchParentUrl : parentFolder.toString()
+    readonly property string exportTarget: quick ? plan.exportUrl : exportFolder.toString()
+    // The base directory and folder name an existing folder was confirmed for; either changing
+    // asks again
+    readonly property string folderKey: libraryFolder.toString() + "\n" + nameField.text
+    property string confirmedFolder: ""
+    readonly property bool folderExists: quick && bridge.collectionFolderNote.startsWith("This folder already exists")
+    readonly property bool quickReady: !quick || (plan.problem === "" && !bridge.collectionFolderBlocks && (!folderExists || confirmedFolder === folderKey))
+    // A click may start one scan: on the switch form when the closed batch could scan, and always on
+    // the quick path, where the scan follows only once the scanner is ready with a holder loaded
+    readonly property bool scanOnCreate: switching ? showsScan : quick
+    readonly property var folderInputs: [libraryFolder.toString(), nameField.text]
+    onFolderInputsChanged: if (quick) bridge.checkCollectionFolder(...folderInputs)
+    function shownPath(url) {
+        return decodeURIComponent(url.toString().replace("file://", ""));
+    }
+    // The description and date the quick path filled in itself; a field still equal to one follows
+    // the description, a field the owner typed in is kept
+    property string autoDescription: ""
+    property string autoDate: ""
+    function followGuess() {
+        if (!quick || !formReady)
+            return;
+        if (descriptionField.text === autoDescription) {
+            autoDescription = guess.description;
+            descriptionField.text = autoDescription;
+        }
+        if (dateField.dateText === autoDate) {
+            autoDate = pendingDate;
+            dateField.setDate(autoDate);
+        }
+    }
+    onPendingDateChanged: followGuess()
     readonly property string automaticExportProblem: autoExportSwitch.checked ? bridge.automaticExportProblem : ""
-    readonly property var automaticExportInputs: [autoExportSwitch.checked, parentFolder.toString(), nameField.text, exportFolder.toString()]
+    readonly property var automaticExportInputs: [autoExportSwitch.checked, batchParent, nameField.text, exportTarget]
     readonly property string dateText: dateField.dateText
     // Create stays disabled while the date is invalid
     readonly property string dateProblem: dateField.dateProblem
@@ -48,6 +90,7 @@ Kirigami.ScrollablePage {
             guessDate = guess.date;
             pendingDate = guess.date;
         }
+        followGuess();
     }
     // The default (when it is not already one of the alternatives) followed by the alternatives
     readonly property var guessChoices: guess.date === "" || guess.alternatives.indexOf(guess.date) >= 0 ? guess.alternatives : [guess.date].concat(guess.alternatives)
@@ -79,8 +122,9 @@ Kirigami.ScrollablePage {
         if (!formReady || (nameField.text !== "" && nameField.text !== guessedName))
             return;
         const parts = decodeURIComponent(parentFolder.toString()).split("/").filter(part => part !== "");
-        // Switching: the Name follows the Collection; nothing is guessed from notes or folders
-        guessedName = switching ? collectionField.text : bridge.guessBatchName(knowField.text, parts.length > 0 ? parts[parts.length - 1] : "");
+        // Quick: the folder name made from the description. Switching: the Name follows the
+        // Collection; nothing is guessed from notes or folders
+        guessedName = quick ? bridge.folderName(knowField.text) : switching ? collectionField.text : bridge.guessBatchName(knowField.text, parts.length > 0 ? parts[parts.length - 1] : "");
         nameField.text = guessedName;
         if (guessedName !== "")
             prefilled = true;
@@ -102,7 +146,7 @@ Kirigami.ScrollablePage {
             prefilled = true;
     }
     onAutomaticExportInputsChanged: bridge.checkAutomaticExport(...automaticExportInputs)
-    readonly property var batchNameInputs: [parentFolder.toString(), nameField.text]
+    readonly property var batchNameInputs: [batchParent, nameField.text]
     onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
         exportFolder = switching ? carry.exportFolder : bridge.lastExportFolder;
@@ -112,6 +156,8 @@ Kirigami.ScrollablePage {
             prefillFromLastBatch();
         formReady = true;
         bridge.checkBatchName(...batchNameInputs); // drops the answer about an earlier form
+        if (quick)
+            bridge.checkCollectionFolder(...folderInputs);
         if (!switching)
             bridge.requestParentPrefill();
     }
@@ -134,6 +180,16 @@ Kirigami.ScrollablePage {
         id: folderDialog
         title: qsTr("Choose where the new batch folder goes")
         onAccepted: page.parentFolder = selectedFolder
+    }
+    FolderDialog {
+        id: libraryDialog
+        title: qsTr("Choose the base directory your collections go in")
+        onAccepted: bridge.rememberPlaces(selectedFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked)
+    }
+    FolderDialog {
+        id: workDialog
+        title: qsTr("Choose where working scans go")
+        onAccepted: bridge.rememberPlaces(page.libraryFolder.toString(), selectedFolder.toString(), boxFoldersBox.checked)
     }
     FolderDialog {
         id: exportFolderDialog
@@ -164,11 +220,33 @@ Kirigami.ScrollablePage {
             contentItem: Kirigami.FormLayout {
                 Layout.fillWidth: true
                 RowLayout {
+                    objectName: "newBatchLibrary"
+                    // Demo mode never offers one: its fake scans stay out of the owner's library
+                    visible: bridge.demoDpi === 0
+                    Kirigami.FormData.label: qsTr("Base directory:")
+                    QQC2.Label {
+                        objectName: "newBatchLibraryPath"
+                        color: page.quick ? Theme.text : Theme.muted
+                        font.pixelSize: Theme.fontBody
+                        text: page.quick ? page.shownPath(page.libraryFolder) : qsTr("(none: choose one to name each collection's folder from its description)")
+                        elide: Text.ElideMiddle
+                        wrapMode: page.quick ? Text.NoWrap : Text.WordWrap
+                        Layout.maximumWidth: Theme.gu * 24
+                    }
+                    PillButton {
+                        objectName: "newBatchLibraryChange"
+                        text: page.quick ? qsTr("Change…") : qsTr("Choose…")
+                        icon.name: "folder-open"
+                        onClicked: libraryDialog.open()
+                    }
+                }
+                RowLayout {
+                    visible: !page.quick
                     Kirigami.FormData.label: qsTr("Folder:")
                     QQC2.Label {
                         color: Theme.text
                         font.pixelSize: Theme.fontBody
-                        text: page.parentFolder.toString() === "" ? qsTr("(none chosen)") : decodeURIComponent(page.parentFolder.toString().replace("file://", ""))
+                        text: page.parentFolder.toString() === "" ? qsTr("(none chosen)") : page.shownPath(page.parentFolder)
                         elide: Text.ElideMiddle
                         Layout.maximumWidth: Theme.gu * 24
                     }
@@ -181,9 +259,9 @@ Kirigami.ScrollablePage {
                 QQC2.TextArea {
                     id: knowField
                     objectName: "newBatchKnow"
-                    Kirigami.FormData.label: qsTr("What do you know about this batch?")
+                    Kirigami.FormData.label: page.quick ? qsTr("Describe the collection:") : qsTr("What do you know about this batch?")
                     Kirigami.FormData.labelAlignment: Qt.AlignTop
-                    placeholderText: qsTr("e.g. Maine trip, summer 1974, Kodachrome, Grandma's camera")
+                    placeholderText: page.quick ? qsTr("e.g. Summer 1974, Lake Como, Anna and Peter") : qsTr("e.g. Maine trip, summer 1974, Kodachrome, Grandma's camera")
                     wrapMode: TextEdit.Wrap
                     Layout.fillWidth: true
                     Layout.maximumWidth: Theme.gu * 28
@@ -192,9 +270,10 @@ Kirigami.ScrollablePage {
                     // a huge paste would make every keystroke slow
                     readonly property int maximumTextLength: 20000
                     onTextChanged: if (length > maximumTextLength) remove(maximumTextLength, length)
-                    Accessible.name: qsTr("What do you know about this batch?")
+                    Accessible.name: page.quick ? qsTr("Describe the collection") : qsTr("What do you know about this batch?")
                     Accessible.description: qsTr("Type what you know; a description and an estimated date are suggested below. Ctrl+Enter uses the suggestion.")
                     // Tab moves on instead of typing a tab character
+                    Component.onCompleted: if (page.quick) forceActiveFocus()
                     Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason)
                     Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
                     Keys.onPressed: event => {
@@ -206,7 +285,7 @@ Kirigami.ScrollablePage {
                 }
                 ColumnLayout {
                     objectName: "newBatchGuess"
-                    visible: page.guess.description !== ""
+                    visible: !page.quick && page.guess.description !== ""
                     spacing: Theme.spacingSmall
                     Layout.maximumWidth: Theme.gu * 28
                     QQC2.Label {
@@ -276,7 +355,7 @@ Kirigami.ScrollablePage {
                 }
                 QQC2.Label {
                     objectName: "newBatchPrefillHint"
-                    visible: page.prefilled
+                    visible: page.prefilled && !page.quick
                     font.pixelSize: Theme.fontBody
                     text: qsTr("Filled from your last batch and your notes; edit anything.")
                     color: Theme.muted
@@ -286,8 +365,99 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: nameField
                     objectName: "newBatchName"
-                    Kirigami.FormData.label: qsTr("Name:")
-                    placeholderText: qsTr("Family trips")
+                    Kirigami.FormData.label: page.quick ? qsTr("Folder name:") : qsTr("Name:")
+                    placeholderText: page.quick ? qsTr("summer-74-lake-como+anna+peter") : qsTr("Family trips")
+                    Accessible.description: page.quick ? qsTr("Made from the description until you edit it; kept exactly as you type it.") : ""
+                }
+                QQC2.Label {
+                    objectName: "newBatchExportPath"
+                    visible: page.quick && page.plan.exportPath !== ""
+                    Kirigami.FormData.label: qsTr("JPEGs go to:")
+                    // with box and section folders, the folders of the first tray
+                    text: boxFoldersBox.checked ? page.plan.exportPath + "/box-" + boxField.value + "/" + sectionField.text : page.plan.exportPath
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WrapAnywhere
+                    Layout.maximumWidth: Theme.gu * 28
+                }
+                QQC2.Label {
+                    objectName: "newBatchFolderNote"
+                    visible: page.quick && text !== ""
+                    text: bridge.collectionFolderNote
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                    color: bridge.collectionFolderBlocks && !text.startsWith(qsTr("Checking")) ? Kirigami.Theme.negativeTextColor : Theme.muted
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WordWrap
+                    Layout.maximumWidth: Theme.gu * 28
+                }
+                QQC2.CheckBox {
+                    objectName: "newBatchUseExisting"
+                    visible: page.folderExists
+                    text: qsTr("Use this folder")
+                    checked: page.confirmedFolder === page.folderKey
+                    onToggled: {
+                        page.confirmedFolder = checked ? page.folderKey : "";
+                        // a click replaces the binding; the tick must keep showing what is confirmed
+                        checked = Qt.binding(() => page.confirmedFolder === page.folderKey);
+                    }
+                    QQC2.ToolTip.text: qsTr("Or type a different folder name above.")
+                }
+                QQC2.Label {
+                    objectName: "newBatchPlanProblem"
+                    visible: page.quick && text !== ""
+                    // an empty folder name is shown by the disabled button alone
+                    text: page.quick && nameField.text !== "" ? page.plan.problem : ""
+                    textFormat: Text.PlainText
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                    color: Kirigami.Theme.negativeTextColor
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WordWrap
+                    Layout.maximumWidth: Theme.gu * 28
+                }
+                QQC2.Label {
+                    objectName: "newBatchWorkPath"
+                    visible: page.quick && page.plan.batchPath !== ""
+                    Kirigami.FormData.label: qsTr("Working scans:")
+                    text: page.plan.batchPath
+                    textFormat: Text.PlainText
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WrapAnywhere
+                    Layout.maximumWidth: Theme.gu * 28
+                }
+                QQC2.CheckBox {
+                    id: moreOptionsBox
+                    objectName: "newBatchMoreOptions"
+                    visible: page.quick
+                    text: qsTr("More options")
+                }
+                RowLayout {
+                    objectName: "newBatchWorkFolder"
+                    visible: page.quick && moreOptionsBox.checked
+                    Kirigami.FormData.label: qsTr("Working scans in:")
+                    QQC2.Label {
+                        color: Theme.text
+                        font.pixelSize: Theme.fontBody
+                        text: page.shownPath(bridge.workFolder)
+                        elide: Text.ElideMiddle
+                        Layout.maximumWidth: Theme.gu * 24
+                    }
+                    PillButton {
+                        text: qsTr("Change…")
+                        icon.name: "folder-open"
+                        onClicked: workDialog.open()
+                    }
+                }
+                QQC2.CheckBox {
+                    id: boxFoldersBox
+                    objectName: "newBatchBoxFolders"
+                    visible: page.quick && moreOptionsBox.checked
+                    text: qsTr("Box and section folders inside the collection folder")
+                    checked: bridge.boxFoldersDefault
                 }
                 QQC2.Label {
                     objectName: "newBatchNameTaken"
@@ -304,6 +474,7 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: descriptionField
                     objectName: "newBatchDescription"
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Description:")
                     placeholderText: qsTr("e.g. Lake trip, Grandpa's 70th")
                     maximumLength: 500
@@ -311,6 +482,7 @@ Kirigami.ScrollablePage {
                 }
                 EstimatedDateField {
                     id: dateField
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Date (estimate):")
                     namePrefix: "newBatch"
                     help: page.dateHelp
@@ -327,6 +499,7 @@ Kirigami.ScrollablePage {
                     Layout.maximumWidth: Theme.gu * 24
                 }
                 QQC2.Label {
+                    visible: page.showAll
                     font.pixelSize: Theme.fontBody
                     text: page.dateHelp
                     color: Theme.muted
@@ -336,14 +509,18 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: collectionField
                     objectName: "newBatchCollection"
+                    // quick: the collection is the folder name, with box and section folders on
+                    visible: !page.quick
                     Kirigami.FormData.label: qsTr("Collection:")
                     placeholderText: qsTr("Optional folder name")
                     onTextChanged: if (page.switching) page.fillName()
-                    Component.onCompleted: if (page.switching) forceActiveFocus()
+                    // quick: the field is hidden; the description box takes the keys
+                    Component.onCompleted: if (page.switching && !page.quick) forceActiveFocus()
                 }
                 QQC2.SpinBox {
                     id: boxField
                     objectName: "newBatchBox"
+                    visible: !page.quick || boxFoldersBox.checked
                     Kirigami.FormData.label: qsTr("Box:")
                     from: 1
                     to: 999999
@@ -353,6 +530,7 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: sectionField
                     objectName: "newBatchSection"
+                    visible: !page.quick || boxFoldersBox.checked
                     Kirigami.FormData.label: qsTr("Section:")
                     text: "a"
                     validator: RegularExpressionValidator {
@@ -362,6 +540,7 @@ Kirigami.ScrollablePage {
                 QQC2.SpinBox {
                     id: sectionSizeField
                     objectName: "newBatchSectionSize"
+                    visible: !page.quick || boxFoldersBox.checked
                     Kirigami.FormData.label: qsTr("Slides per section:")
                     from: 1
                     to: 999
@@ -372,12 +551,14 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: albumField
                     objectName: "newBatchAlbum"
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Album:")
                     placeholderText: qsTr("Optional")
                 }
                 QQC2.ComboBox {
                     id: dpiBox
                     objectName: "newBatchDpi"
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Resolution (dpi):")
                     model: page.dpiOptions.map(dpi => ({
                                 value: dpi
@@ -388,11 +569,12 @@ Kirigami.ScrollablePage {
                     Component.onCompleted: currentIndex = Math.max(0, page.dpiOptions.indexOf(page.startDpi))
                 }
                 RowLayout {
+                    visible: !page.quick
                     Kirigami.FormData.label: qsTr("Export folder:")
                     QQC2.Label {
                         color: Theme.text
                         font.pixelSize: Theme.fontBody
-                        text: page.exportFolder.toString() === "" ? qsTr("(choose later)") : decodeURIComponent(page.exportFolder.toString().replace("file://", ""))
+                        text: page.exportFolder.toString() === "" ? qsTr("(choose later)") : page.shownPath(page.exportFolder)
                         elide: Text.ElideMiddle
                         Layout.maximumWidth: Theme.gu * 24
                     }
@@ -405,6 +587,7 @@ Kirigami.ScrollablePage {
                 QQC2.ComboBox {
                     id: exportFormatBox
                     objectName: "newBatchExportFormat"
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Export format:")
                     model: [
                         {
@@ -427,6 +610,7 @@ Kirigami.ScrollablePage {
                 QQC2.ComboBox {
                     id: jpegSizeBox
                     objectName: "newBatchJpegSize"
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("JPEG size:")
                     model: [
                         {
@@ -446,6 +630,7 @@ Kirigami.ScrollablePage {
                 QQC2.Switch {
                     id: autoExportSwitch
                     objectName: "newBatchAutoExport"
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Automatic export:")
                     text: qsTr("Export JPEGs after each tray")
                     checked: bridge.autoExportDefault
@@ -454,7 +639,7 @@ Kirigami.ScrollablePage {
                 QQC2.Label {
                     color: Theme.text
                     font.pixelSize: Theme.fontBody
-                    visible: autoExportSwitch.checked
+                    visible: page.showAll && autoExportSwitch.checked
                     text: keepRawBox.checked ? qsTr("Raw scans are kept after automatic export.") : qsTr("Raw data is kept until you check and free the first tray. Later trays are freed after verification.")
                     wrapMode: Text.Wrap
                     Layout.maximumWidth: Theme.gu * 28
@@ -462,6 +647,7 @@ Kirigami.ScrollablePage {
                 QQC2.CheckBox {
                     id: keepRawBox
                     objectName: "newBatchKeepRaw"
+                    visible: page.showAll
                     text: qsTr("Keep raw scans after export")
                     checked: bridge.defaultKeepRaw
                     Component.onCompleted: if (page.switching) checked = page.carry.keepRaw
@@ -476,6 +662,7 @@ Kirigami.ScrollablePage {
                     Layout.maximumWidth: Theme.gu * 28
                 }
                 RowLayout {
+                    visible: page.showAll
                     Kirigami.FormData.label: qsTr("Slide orientation:")
                     QQC2.ComboBox {
                         id: rotationBox
@@ -492,6 +679,7 @@ Kirigami.ScrollablePage {
                     }
                 }
                 QQC2.Label {
+                    visible: page.showAll
                     font.pixelSize: Theme.fontBody
                     text: qsTr("Scan one tray first and check; you can change it later.")
                     color: Theme.muted
@@ -499,6 +687,7 @@ Kirigami.ScrollablePage {
                 QQC2.CheckBox {
                     id: slotsBox
                     objectName: "slotOrientationsToggle"
+                    visible: page.showAll
                     text: qsTr("Some holder slots are always loaded differently")
                     // Slots above the fourth have no row; they are kept whatever the owner does here
                     Component.onCompleted: if (page.switching) checked = page.carry.slots.some(slot => slot.position <= 4)
@@ -508,32 +697,32 @@ Kirigami.ScrollablePage {
                     position: 1
                     initialRotation: page.slotCarry(1).rotation
                     initialMirror: page.slotCarry(1).mirror
-                    visible: slotsBox.checked
+                    visible: page.showAll && slotsBox.checked
                 }
                 SlotRow {
                     id: slot2
                     position: 2
                     initialRotation: page.slotCarry(2).rotation
                     initialMirror: page.slotCarry(2).mirror
-                    visible: slotsBox.checked
+                    visible: page.showAll && slotsBox.checked
                 }
                 SlotRow {
                     id: slot3
                     position: 3
                     initialRotation: page.slotCarry(3).rotation
                     initialMirror: page.slotCarry(3).mirror
-                    visible: slotsBox.checked
+                    visible: page.showAll && slotsBox.checked
                 }
                 SlotRow {
                     id: slot4
                     position: 4
                     initialRotation: page.slotCarry(4).rotation
                     initialMirror: page.slotCarry(4).mirror
-                    visible: slotsBox.checked
+                    visible: page.showAll && slotsBox.checked
                 }
                 QQC2.Label {
                     font.pixelSize: Theme.fontBody
-                    visible: slotsBox.checked
+                    visible: page.showAll && slotsBox.checked
                     text: qsTr("Applied to that slot in every tray, on top of the slide orientation above. Your own changes to a slide still apply on top.")
                     color: Theme.muted
                     wrapMode: Text.WordWrap
@@ -548,22 +737,34 @@ Kirigami.ScrollablePage {
                     wrapMode: Text.WordWrap
                     Layout.maximumWidth: Theme.gu * 24
                 }
+                QQC2.Label {
+                    objectName: "quickScanNote"
+                    visible: page.quick && !page.switching
+                    font.pixelSize: Theme.fontBody
+                    text: qsTr("Creates the folders and the batch, then scans one tray if the scanner is ready with a holder loaded.")
+                    color: Theme.muted
+                    wrapMode: Text.WordWrap
+                    Layout.maximumWidth: Theme.gu * 24
+                }
                 PillButton {
                     objectName: "createBatch"
-                    text: page.showsScan ? qsTr("Scan") : qsTr("Create batch")
-                    icon.name: page.showsScan ? "scanner" : "document-new"
+                    text: page.scanOnCreate ? (page.quick ? qsTr("Create and scan") : qsTr("Scan")) : qsTr("Create batch")
+                    icon.name: page.scanOnCreate ? "scanner" : "document-new"
                     highlighted: true
-                    // Enter never carries a scan: while the button reads Scan it does nothing (Space and a
+                    // Enter never carries a scan: while the button may scan it does nothing (Space and a
                     // click still work); when it only creates, Enter clicks it as before.
-                    enterInstead: page.showsScan ? () => {} : null
-                    enabled: !bridge.creating && page.parentFolder.toString() !== "" && nameField.text.trim() !== "" && page.dateProblem === "" && page.automaticExportProblem === "" && bridge.nameTakenProblem === ""
+                    enterInstead: page.scanOnCreate ? () => {} : null
+                    enabled: !bridge.creating && page.batchParent !== "" && nameField.text.trim() !== "" && page.quickReady && page.dateProblem === "" && page.automaticExportProblem === "" && bridge.nameTakenProblem === ""
                     onClicked: {
-                        // Only a click on a button that says Scan may carry a scan
-                        if (page.showsScan)
+                        // Only a click on a button that says it scans may carry a scan
+                        if (page.scanOnCreate)
                             bridge.armSwitchScan();
+                        if (page.quick)
+                            bridge.rememberPlaces(page.libraryFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked);
                         // hidden slot rows do not count: the owner said all slots are loaded alike
                         const slots = slotsBox.checked ? [slot1, slot2, slot3, slot4] : [];
-                        bridge.newBatch(page.parentFolder.toString(), nameField.text, albumField.text, page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportFolder.toString(), exportFormatBox.currentValue, jpegSizeBox.currentValue, collectionField.text, boxField.value, sectionField.text, sectionSizeField.value, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text);
+                        const collection = page.quick ? page.plan.collection : collectionField.text;
+                        bridge.newBatch(page.batchParent, nameField.text, albumField.text, page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportTarget, exportFormatBox.currentValue, jpegSizeBox.currentValue, collection, boxField.value, sectionField.text, sectionSizeField.value, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text, page.quick ? page.plan.batchFolder : "");
                     }
                 }
                 PillButton {
