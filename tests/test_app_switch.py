@@ -43,6 +43,7 @@ def _switch(controller):
 def test_switch_close_publishes_the_carry_with_edits_queued_before_it(c, tmp_path):
     a = _stored(tmp_path / "A", BatchDefaults(dpi=600), collection="Fam", section_size=90)
     _open(c, a)
+    wait_until(c, lambda: c.state().can_scan)  # scan_ready reads the scanner's answer
     c.set_batch_orientation(90, True)  # queued just before the switch
     _switch(c)
     state = c.state()
@@ -107,6 +108,32 @@ def test_scan_ready_follows_the_scanner_as_the_batch_closed(sweep600_dir, tmp_pa
         assert c.state().switch_carry.scan_ready is False
     finally:
         c.shutdown()
+
+
+@pytest.mark.parametrize("busy", ["queued", "running"])
+def test_a_scan_queued_or_running_as_the_batch_closes_is_not_scan_ready(c, tmp_path, busy):
+    _open(c, _stored(tmp_path / "A"))
+    wait_until(c, lambda: c.state().can_scan)
+    if busy == "queued":
+        with c._lock:
+            c._scans_queued += 1  # submitted, not yet handed to the runner
+    else:
+        c._session.runner.scan_pending = lambda: True
+    try:
+        _switch(c)
+    finally:
+        if busy == "queued":
+            with c._lock:
+                c._scans_queued -= 1
+    assert c.state().switch_carry.scan_ready is False
+
+
+def test_a_double_click_on_switch_collection_shows_no_banner(c, tmp_path):
+    _open(c, _stored(tmp_path / "A"))
+    session = c.state().batch_session
+    first, second = c.switch_close(session), c.switch_close(session)
+    wait_until(c, lambda: c.state().lifecycle_finished >= max(first, second))
+    assert c.state().switch_carry is not None and c.state().banner is None
 
 
 def test_scan_ready_when_the_scanner_was_ready(c, tmp_path):

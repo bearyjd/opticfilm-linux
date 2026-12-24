@@ -37,15 +37,21 @@ class SwitchCommands:
         def job() -> None:
             with self._lock:
                 session, current, state = self._session, self._batch_session, self._state
+                queued = self._scans_queued
+            if session is None and state.switch_carry is not None:
+                return  # the second half of a double click: this batch is already closed
             if session is None or current != expected_session:
                 self._set(_banner=Banner(BATCH_CHANGED))
                 return
             manifest = session.store.snapshot()
+            runner = session.runner
+            # ready as it closed: no scan queued or running, whatever the last published state says
+            idle = not queued and not (runner is not None and runner.scan_pending())
             self._detach(
                 carry=SwitchCarry(
                     session.store.directory,
                     session.runner is None,
-                    state.can_scan and state.batch_session == expected_session,
+                    idle and state.can_scan and state.batch_session == expected_session,
                     manifest.defaults,
                     manifest.section_size,
                 )
