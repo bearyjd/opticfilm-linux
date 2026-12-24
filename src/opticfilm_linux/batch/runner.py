@@ -57,7 +57,10 @@ from opticfilm_linux.scanner.interrupted import ScanInterrupted
 from opticfilm_linux.sweepstore import save_sweep
 from opticfilm_linux.worker import lower_worker_priority
 
-RESCANNABLE = (TrayStage.REVIEW, TrayStage.FAILED)
+# An exported tray keeps its slide numbers, labels and delivery history; the files already
+# exported stay, and exporting again writes new ones beside them (never over them). A tray whose
+# raw scans were removed is still refused by ``_require_raw`` above, unless a cleanup was cut off.
+RESCANNABLE = (TrayStage.REVIEW, TrayStage.FAILED, TrayStage.EXPORTED)
 IN_FLIGHT = (TrayStage.SCANNING, TrayStage.SCANNED, TrayStage.ENHANCING)
 TURN_GROUP = 8  # background turns published per manifest write
 
@@ -176,11 +179,9 @@ class BatchRunner:
             raise BatchError(
                 "This tray belongs to a closed section; scan a fresh tray in the current section."
             )
-        if tray.stage not in RESCANNABLE and not (
-            tray.raw_removed and tray.stage is TrayStage.EXPORTED
-        ):
+        if tray.stage not in RESCANNABLE:
             raise BatchError(
-                f"tray {number} is {tray.stage}; it can only be re-scanned from review"
+                f"tray {number} is {tray.stage}; wait until it is in review, exported or failed"
             )
         self._require_ready()
 

@@ -153,7 +153,7 @@ Kirigami.Page {
         id: rescanDialog
         objectName: "rescanSelectionDialog"
         title: qsTr("Re-scan tray %1?").arg(inspector.singleTray)
-        subtitle: qsTr("The old scan is kept on disk, but this tray's slide settings and choices are reset and it is enhanced again.")
+        subtitle: qsTr("The old scan is kept on disk, but this tray's slide settings and choices are reset and it is enhanced again. Slide numbers and labels stay. Files already exported stay where they are; exporting again writes new files beside them.")
         onConfirmed: bridge.rescan(inspector.singleTray)
     }
     ConfirmDialog {

@@ -781,6 +781,9 @@ def free_space(
     for done, tray in enumerate(trays, start=1):
         if cancel is not None and cancel.is_set():
             break
+        now = _tray(store.snapshot(), tray.number)
+        if not (_still_freeable(now) or _half_cleaned(store, now)):
+            continue  # re-scanned or edited since it was confirmed: keep its raw scans
         freed += cleanup_raw(store, tray.number, release_first=release_first)
         if on_progress is not None:
             on_progress(done, len(trays))
