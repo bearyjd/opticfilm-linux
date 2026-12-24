@@ -23,6 +23,11 @@ def _sweep_saved(tray_dir: Path, tray: TrayRecord) -> bool:
     return (tray_dir / f"sweep-{tray.sweep_version}").is_dir()
 
 
+def unusable_rescan(tray_dir: Path, tray: TrayRecord) -> bool:
+    """A re-scan whose raw was saved but never became pictures: only another re-scan helps."""
+    return tray.stage is TrayStage.FAILED and needs_approval(tray) and _sweep_saved(tray_dir, tray)
+
+
 def replaces_a_scan(tray_dir: Path, tray: TrayRecord) -> bool:
     """Whether ``tray`` ever had pictures: raw scans on disk or removed, or an export. Only a
     tray whose first scans all failed may be scanned again as if it were new."""

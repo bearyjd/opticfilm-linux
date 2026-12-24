@@ -305,6 +305,11 @@ def test_the_only_raw_scan_stays_with_a_freed_tray(tmp_path, sweeps, monkeypatch
     assert tray.stage is TrayStage.FAILED and tray.sweep_version == 2
     assert tray.before_rescan is None and _folders(store) == ["sweep-2"]
 
+    with pytest.raises(BatchError, match="re-scan it before closing"):
+        advance_section(store, next_box=False)  # a closed section could not be scanned again
+    _scan(store, sweeps / "other", 1)
+    advance_section(store, next_box=False)
+
 
 def test_a_failed_tray_with_a_scan_keeps_it(tmp_path, sweeps, monkeypatch):
     """A mode change could not be rendered; then the re-scan jams as well."""

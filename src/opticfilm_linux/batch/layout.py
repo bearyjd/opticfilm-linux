@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from opticfilm_linux.batch.model import BatchManifest, TrayLocation, TrayRecord, TrayStage
+from opticfilm_linux.batch.rescan import unusable_rescan
 from opticfilm_linux.batch.store import BatchError, BatchStore
 
 
@@ -62,6 +63,14 @@ def advance_section(store: BatchStore, *, next_box: bool) -> None:
                 f"Tray {stranded[0]} has not returned to its earlier scan yet; close and reopen "
                 "the batch before closing the section."
             )
+        for tray in manifest.trays:
+            if location_is_active(manifest, tray) and unusable_rescan(
+                store.tray_dir(tray.number), tray
+            ):
+                raise BatchError(
+                    f"The re-scan of tray {tray.number} was saved but could not be processed; "
+                    "re-scan it before closing the section."
+                )
         numeric = manifest.section.isdigit()
         if next_box:
             return replace(manifest, box=manifest.box + 1, section="01" if numeric else "a")

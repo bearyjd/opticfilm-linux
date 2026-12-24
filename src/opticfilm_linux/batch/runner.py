@@ -616,7 +616,11 @@ class BatchRunner:
         if tray.stage not in expected or tray.before_rescan is None:
             return False
         if not can_fall_back(tray_dir, tray):  # the new sweep is all there is: it stays
-            self._store.update_tray(number, before_rescan=None)
+            self._store.update_tray_if(
+                number,
+                lambda t: t.stage in expected and t.sweep_version == tray.sweep_version,
+                before_rescan=None,
+            )
             return False
         version, applied = tray.sweep_version, False
         try:
