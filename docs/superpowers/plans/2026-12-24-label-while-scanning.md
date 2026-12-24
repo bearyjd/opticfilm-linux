@@ -33,7 +33,7 @@
 - Enter in any label field saves the label. It never scans, loads or ejects, also when Scan is the main button (owner, design item 7: "Enter in the box saves the label; it never starts a scan").
 - A label never moves to another tray or slide by itself. It belongs to the tray or slide that was shown when the owner started typing (the strip's recorded `target`), even if the view or selection changes before the field is applied.
 - The owner's labels are never lost to a scan, enhance, rescan, failure, cancel, skip, export or crash recovery. Text typed and not yet applied is the only thing a crash may lose (see Question 6).
-- Heirloom, the owner's separate organizer, owns standard caption and date fields in exported files. This plan changes nothing in what is written to exported files or when. The existing automatic metadata update (`app/commands.py:398`, `batch/meta_sync.py`) carries saved labels to exported JPEGs, as today.
+- Heirloom, the owner's separate organizer, owns standard caption and date fields in exported files; the owner approved writing them only as an opt-in export, off by default (roadmap item 5). This plan changes nothing in what is written to exported files or when. The existing automatic metadata update (`app/commands.py:398`, `batch/meta_sync.py`) carries saved labels to exported JPEGs, as today.
 - No file system call is added to a QML property getter, a keystroke handler or the Qt thread.
 - Files under 800 lines stay under 800. New logic goes in new modules (`app/label_target.py`, `qml/LabelBox.qml` or similar); new tests go in new files.
 - TDD: write each test before its code. Qt tests: `QT_QPA_PLATFORM=offscreen <venv python> -m pytest -m qt ...`. One heavy test job at a time.
@@ -192,5 +192,5 @@ Spec item 7, designer's call: "the box reuses the existing suggestion helper, so
 ## Not in this plan
 
 - Re-scanning one slide (roadmap item 4).
-- Writing standard caption and date fields to TIFF or other formats (roadmap item 5, waiting on the owner's caption/date question).
+- Writing standard caption and date fields to exported files (roadmap item 5: approved by the owner as an opt-in export, off by default).
 - Any change to what heirloom reads or writes.
