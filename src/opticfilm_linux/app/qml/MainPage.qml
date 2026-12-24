@@ -132,6 +132,9 @@ Kirigami.Page {
     }
 
     function primaryAction() {
+        // a description or date still being typed is stored (or refused) before anything starts
+        if (textHasFocus())
+            focusReview();
         if (bridge.canScan)
             bridge.scan();
         else if (bridge.canLoadAndScan)
@@ -458,6 +461,10 @@ Kirigami.Page {
                     // Space or a click acts on it; Enter goes to the page, which only scans or runs
                     // Load & scan, whatever the button reads. A click must not leave Enter on it.
                     focusPolicy: Qt.TabFocus
+                    // so a press moves the focus to the page itself: a field being typed in is left,
+                    // and stores its text, before the click starts a scan. Only then: Space on the
+                    // focused button must keep the focus until its release clicks it.
+                    onPressed: if (page.textHasFocus()) page.focusReview()
                     enterInstead: event => page.handleKey(event)
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.ceil(implicitWidth)
@@ -505,7 +512,10 @@ Kirigami.Page {
                     text: qsTr("Switch collection…")
                     // Where the header has the room; the action in the overflow menu is always there
                     visible: bridge.collection !== "" && page.expanded
-                    onClicked: bridge.switchCollection()
+                    onClicked: {
+                        page.focusReview();  // a description still being typed is stored first
+                        bridge.switchCollection();
+                    }
                 }
                 QQC2.Button {
                     id: trayToggle
@@ -620,7 +630,10 @@ Kirigami.Page {
                             objectName: "switchCollectionAction"
                             text: qsTr("Switch collection…")
                             icon.name: "document-new"
-                            onTriggered: bridge.switchCollection()
+                            onTriggered: {
+                                page.focusReview();
+                                bridge.switchCollection();
+                            }
                         }
                     ]
                 }

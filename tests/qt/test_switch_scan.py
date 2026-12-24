@@ -1,6 +1,7 @@
 """The one scan a click on the switch form's Scan button may start."""
 
 import shutil
+import threading
 import time
 
 import pytest
@@ -18,6 +19,7 @@ from opticfilm_linux.scanner.base import ScannerStatus
 qapp = smoke.qapp
 READY = ScannerStatus.READY
 NOT_SENT = "nothing was scanned"
+TOO_LATE = "took too long"
 
 
 @pytest.fixture
@@ -276,3 +278,29 @@ def test_no_load_or_eject_without_auto_eject(make, tmp_path):
     rig.wait(lambda: rig.scans == 1 and rig.bridge.trays.rowCount() == 1)
     rig.settle()
     assert rig.calls == []
+
+
+def test_a_create_held_up_behind_the_old_batch_is_timed_from_the_click(make, tmp_path):
+    """The old batch is still finishing a job: the create, and so the motor, waits behind it.
+
+    Its deadline runs from the click, not from the attach, so a scan never starts long after."""
+    rig = make()
+    rig.open_ready(old_batch(tmp_path))
+    runner = rig.controller._session.runner
+    stop, held = runner.stop, threading.Event()
+
+    def slow_stop():
+        held.wait(30)  # a render still running in the old batch
+        stop()
+
+    runner.stop = slow_stop
+    form = rig.switch()
+    form.set("newBatchCollection", "Maine")
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.settle(0.3)
+    rig.clock.now += 6  # the click is older than the deadline before the new batch attaches
+    held.set()
+    rig.wait(lambda: rig.bridge.hasBatch and TOO_LATE in banner(rig))
+    rig.settle()
+    assert rig.scans == 0 and rig.bridge.canScan  # created; the owner presses Scan when ready

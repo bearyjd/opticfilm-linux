@@ -20,11 +20,16 @@ from opticfilm_linux.scanner.base import ScannerStatus
 NOT_SCANNED = (
     "Batch created. The scanner is not ready, so nothing was scanned. Press Scan when it is."
 )
+TOO_LATE = (
+    "Batch created. Starting took too long, so nothing was scanned. Press Scan when the scanner "
+    "is ready."
+)
 
 
 @dataclass(frozen=True)
 class _ScanToken:
     ticket: int  # the lifecycle ticket of the create this click started
+    clicked_at: float  # the controller clock at the click: the deadline runs from here
 
 
 def _url(path: str) -> str:
@@ -69,8 +74,8 @@ class SwitchBridge(SelectionBridge):
     creating = Property(bool, lambda self: self._create_ticket is not None, notify=creatingChanged)
 
     def _init_switch(self, clock: Callable[[], float]) -> None:
-        # Must be the controller's clock: compared with Created.attached_at (both time.monotonic
-        # in qt/app.py; the tests pass one shared clock to both).
+        # Must be the controller's clock: the token's click time is read from it (both
+        # time.monotonic in qt/app.py; the tests pass one shared clock to both).
         self._switch_clock = clock
         self._form_carry: SwitchCarry | None = None  # held until some batch attaches
         self._form_map: dict = {}
@@ -110,7 +115,7 @@ class SwitchBridge(SelectionBridge):
         """newBatch handed a create to the controller (ticket 0: it was refused)."""
         self._pending.clear()  # edits queued for a batch that is going away
         armed, self._armed = self._armed, False
-        self._token = _ScanToken(ticket) if armed and ticket else None
+        self._token = _ScanToken(ticket, self._switch_clock()) if armed and ticket else None
         if ticket:
             self._create_ticket = ticket
             self.creatingChanged.emit()
@@ -150,9 +155,11 @@ class SwitchBridge(SelectionBridge):
         ):
             self._token = None  # a failed create shows its banner; another batch is not the click's
             return
-        if self._switch_clock() > created.attached_at + STATUS_TIMEOUT_S:
+        # From the click, not the attach: a create held up behind the old batch's last job must not
+        # start the motor long after the owner clicked
+        if self._switch_clock() > token.clicked_at + STATUS_TIMEOUT_S:
             self._token = None
-            self._controller.show_notice(NOT_SCANNED)
+            self._controller.show_notice(TOO_LATE)
         elif state.can_scan:
             self._token = None
             self.scan()
