@@ -1,8 +1,8 @@
 # Roadmap
 
 What to build next, and why. Rewritten 2026-12-23 after a
-[comparison with other products](research/2026-12-23-competitive-research.md). The order is a
-proposal until the owner approves it. Update it as items finish.
+[comparison with other products](research/2026-12-23-competitive-research.md). The owner
+approved the order on 2026-12-24. Update it as items finish.
 
 Effort: **S** is about one pull request, **M** a few, **L** a design plus several.
 **Scanner** means it needs supervised runs with the owner present.
@@ -106,8 +106,8 @@ be proved complete.
 
 ## Decisions for the owner
 
-1. **Is this for your collection first, or for other users soon?** This order assumes yours first.
-   For other users, the Flatpak and a second tester's scanner move up to "Next".
+1. **Is this for your collection first, or for other users soon?** The approved order puts yours
+   first. If other users come soon, the Flatpak and a second tester's scanner move up to "Next".
 2. **When can the ladder sessions happen?** Item 2 gates the largest saving in clicks.
 3. **Is an opt-in export of standard fields fine with heirloom**, or should heirloom stay the only
    writer? If so, item 5 shrinks to TIFF support for our own fields.
