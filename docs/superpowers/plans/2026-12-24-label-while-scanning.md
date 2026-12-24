@@ -85,7 +85,7 @@ Spec item 7: "The existing code allows editing a holder once its pictures are re
   - `test_slide_label_set_between_merges_survives`: slide 1 labelled while slide 2 enhances; both labels present at REVIEW.
   - `test_label_survives_failed_scan`, `test_label_survives_cancelled_scan` (stop requested), `test_label_survives_crash_recovery` (store closed while SCANNING and while ENHANCING, reopened, `recover_interrupted`).
   - `test_rescan_keeps_tray_and_slide_labels_by_opening`, also with a different skip set.
-  - `test_label_on_tray_1_while_tray_2_scans_reaches_exported_jpeg`: auto export on; label tray 1 after its export; the automatic metadata update rewrites the JPEG while tray 2 is still scanning; signatures match after.
+  - `test_a_label_saved_while_tray_2_scans_reaches_tray_1_jpegs_after_that_scan`: tray 1 exported, automatic metadata update on; label tray 1 while tray 2 scans. The JPEGs are not touched while the scan runs (the update waits for scans by design, `app/commands.py` `_resume_metadata_update`), then all carry the label once tray 2 is done.
   - `test_label_edit_during_auto_export_and_cleanup` (extend the pattern of `tests/test_metadata_races.py`).
   - `test_label_edit_never_calls_the_scanner`: a recording scanner sees no call caused by any label edit.
   - Controller: `set_tray_meta` on a SCANNING tray is accepted; `set_slides_meta` on a not yet merged slide is refused with "Some of those slides are no longer in this batch" (today's text; Task 4 may reword it).
