@@ -57,6 +57,11 @@ def advance_section(store: BatchStore, *, next_box: bool) -> None:
             raise BatchError(
                 "Wait for scanning and enhancement to finish before closing a section."
             )
+        if stranded := [t.number for t in manifest.trays if t.before_rescan is not None]:
+            raise BatchError(
+                f"Tray {stranded[0]} has not returned to its earlier scan yet; close and reopen "
+                "the batch before closing the section."
+            )
         numeric = manifest.section.isdigit()
         if next_box:
             return replace(manifest, box=manifest.box + 1, section="01" if numeric else "a")

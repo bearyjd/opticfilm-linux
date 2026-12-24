@@ -681,4 +681,11 @@ def _free_text(state: AppState) -> str:
     names = ", ".join(f"tray {n} ({bytes_text(b)})" for n, b in view.trays)
     if not view.trays:
         return "There are no fully exported trays with raw scans to remove."
-    return f"This removes the raw scans of {names}: {bytes_text(view.total_bytes)} in all."
+    text = f"This removes the raw scans of {names}: {bytes_text(view.total_bytes)} in all."
+    if view.rescanned:
+        again = ", ".join(map(str, view.rescanned))
+        text += (
+            f" Scanned again: tray {again}. The earlier scans are removed too, so check the new "
+            "pictures first."
+        )
+    return text

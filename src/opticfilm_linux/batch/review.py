@@ -268,6 +268,10 @@ def set_tray_mode(store: BatchStore, number: int, mode: Mode) -> None:
     def change(manifest: BatchManifest) -> BatchManifest:
         tray, _ = _find(manifest, number)
         _require_editable(tray)
+        if tray.before_rescan is not None:  # the earlier scan may be needed as it was
+            raise BatchError(
+                f"tray {number} is being scanned again; change its mode once it is ready to review"
+            )
         changed = tray.mode != mode
 
         def renewed(t: TrayRecord) -> TrayRecord:
@@ -326,7 +330,11 @@ def set_batch_orientation(store: BatchStore, rotation: int, mirror: bool) -> tup
         )
         if manifest.first_tray_released and automatic:
             raise BatchError("Batch orientation cannot change after releasing the first tray")
-        busy = [t.number for t in manifest.trays if t.stage in BUSY_STAGES]
+        busy = [
+            t.number
+            for t in manifest.trays
+            if t.stage in BUSY_STAGES or t.before_rescan is not None  # its earlier exports count
+        ]
         if busy:
             raise BatchError(
                 f"tray {busy[0]} is still being scanned or enhanced; change the batch "
@@ -349,13 +357,19 @@ class BulkEditResult:
 
     skipped: Mapping[SlideKey, str]
     before: Mapping[SlideKey, BeforeEdit]
+    sweeps: Mapping[int, int] = MappingProxyType({})  # each tray's sweep version then
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "skipped", MappingProxyType(dict(self.skipped)))
         object.__setattr__(self, "before", MappingProxyType(dict(self.before)))
+        object.__setattr__(self, "sweeps", MappingProxyType(dict(self.sweeps)))
 
 
-def _bulk_skip(tray: TrayRecord, slide: SlideRecord) -> str | None:
+def _bulk_skip(
+    tray: TrayRecord, slide: SlideRecord, sweeps: Mapping[int, int] | None = None
+) -> str | None:
+    if (sweeps or {}).get(tray.number, tray.sweep_version) != tray.sweep_version:
+        return "rescanned"
     if tray.raw_removed:
         return "raw_removed"
     if tray.stage not in (TrayStage.REVIEW, TrayStage.EXPORTED):
@@ -390,6 +404,7 @@ def _edit_many(
     edit: Callable[[SlideKey, SlideRecord], BeforeEdit],
     *,
     toggle_accepted: bool = False,
+    sweeps: Mapping[int, int] | None = None,
 ) -> BulkEditResult:
     selected = set(keys)
     skipped = dict.fromkeys(selected, "missing")
@@ -414,7 +429,7 @@ def _edit_many(
             for slide in tray.slides:
                 key = (tray.number, slide.position)
                 if key in selected:
-                    reason = _bulk_skip(tray, slide)
+                    reason = _bulk_skip(tray, slide, sweeps)
                     if reason:
                         skipped[key] = reason
                     else:
@@ -430,8 +445,8 @@ def _edit_many(
             trays.append(_reviewed_tray(tray, tuple(slides), render_changed=settings_changed))
         return dataclasses.replace(manifest, trays=tuple(trays))
 
-    store.update(change)
-    return BulkEditResult(skipped, before)
+    after = store.update(change)
+    return BulkEditResult(skipped, before, {t.number: t.sweep_version for t in after.trays})
 
 
 def set_status_many(
@@ -488,14 +503,16 @@ def apply_settings_many(
 def restore_many(
     store: BatchStore,
     before: Mapping[SlideKey, BeforeEdit],
+    sweeps: Mapping[int, int] | None = None,
 ) -> BulkEditResult:
     """Restore settings, status and owner decisions through the same atomic edit path.
 
     Changed settings invalidate previews and exports again: undo cannot restore an
     output file that may already have been rendered using the intervening settings.
+    A tray no longer on its version in ``sweeps`` shows other pictures and is left alone.
     """
     saved = dict(before)
-    return _edit_many(store, saved, lambda key, slide: saved[key])
+    return _edit_many(store, saved, lambda key, slide: saved[key], sweeps=sweeps)
 
 
 META_SCOPES = ("from_now_on", "inheriting")  # a batch change: trays scanned from now on, or all

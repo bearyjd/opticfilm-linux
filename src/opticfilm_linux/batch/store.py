@@ -18,6 +18,7 @@ from typing import Literal
 from opticfilm_linux.batch.manifest import from_json, to_json
 from opticfilm_linux.batch.metadata import validate_description
 from opticfilm_linux.batch.model import BatchDefaults, BatchManifest, TrayRecord, TrayStage
+from opticfilm_linux.batch.rescan import can_fall_back, fallen_back, set_aside_sweeps
 from opticfilm_linux.scanner.interrupted import INTERRUPTED_TEXT
 
 MANIFEST_FILE = "batch.json"
@@ -211,9 +212,19 @@ class BatchStore:
 
         def recover(manifest: BatchManifest) -> BatchManifest:
             return dataclasses.replace(
-                manifest, trays=tuple(_recovered(tray) for tray in manifest.trays)
+                manifest,
+                trays=tuple(
+                    fallen_back(tray) if tray.number in returning else _recovered(tray)
+                    for tray in manifest.trays
+                ),
             )
 
+        returning = set()
+        for tray in self.snapshot().trays:
+            cut_off = tray.stage in (TrayStage.SCANNING, TrayStage.FAILED)
+            if cut_off and can_fall_back(self.tray_dir(tray.number), tray):
+                set_aside_sweeps(self.tray_dir(tray.number), tray.before_rescan.sweep_version)
+                returning.add(tray.number)
         manifest = self.update(recover)
         for tray in manifest.trays:
             self._remove_tmp_sweeps(tray.number)
@@ -257,7 +268,7 @@ def _invalidate_changed_sweeps(before: BatchManifest, after: BatchManifest) -> B
                 for slide in tray.slides
             ),
         )
-        if tray.number in versions and tray.sweep_version != versions[tray.number]
+        if tray.number in versions and tray.sweep_version > versions[tray.number]
         else tray
         for tray in after.trays
     )
@@ -321,8 +332,12 @@ def is_interrupted(tray: TrayRecord) -> bool:
 
 
 def _recovered(tray: TrayRecord) -> TrayRecord:
+    if tray.stage is TrayStage.FAILED and tray.before_rescan is not None:
+        return dataclasses.replace(tray, before_rescan=None)  # nothing earlier to return to
     if tray.stage is TrayStage.SCANNING:
-        return dataclasses.replace(tray, stage=TrayStage.FAILED, error=INTERRUPTED_SCAN)
+        return dataclasses.replace(
+            tray, stage=TrayStage.FAILED, error=INTERRUPTED_SCAN, before_rescan=None
+        )
     if tray.stage is TrayStage.ENHANCING:
         return dataclasses.replace(tray, stage=TrayStage.SCANNED)
     return tray

@@ -537,6 +537,7 @@ class ReviewCommands:
                     lambda update: self._set(_free_space=update),
                     tuple(number for number, _ in view.trays),
                     release_first=False,
+                    sweeps=dict(view.sweeps),
                 )
             finally:
                 if session is not None:

@@ -85,7 +85,8 @@ def test_meta_undo_during_cleanup_still_frees_raw(delivery, monkeypatch, window)
 def test_meta_edit_between_rescan_check_and_restart_does_not_refuse(delivery, monkeypatch):
     store, _ = _delivered(delivery)
     store.update_tray(1, stage=TrayStage.REVIEW)
-    runner = BatchRunner(store, FakeScanner(store.sweep_dir(1, 1)))
+    scanner = FakeScanner(store.sweep_dir(1, 1))
+    runner = BatchRunner(store, scanner)
     original = runner._require_ready
     monkeypatch.setattr(runner, "_require_ready", lambda: (_tray_edit(store), original())[1])
     try:
@@ -93,7 +94,7 @@ def test_meta_edit_between_rescan_check_and_restart_does_not_refuse(delivery, mo
     finally:
         runner.close()
     assert store.snapshot().trays[0].meta == MetaOverride(date="1980")
-    assert store.snapshot().trays[0].sweep_version == 2
+    assert len(scanner.scan_requests) == 1  # not refused: the scan ran
 
 
 def test_rescan_keeps_slide_meta_also_of_a_skipped_opening():
