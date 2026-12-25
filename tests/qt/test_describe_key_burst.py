@@ -37,7 +37,7 @@ def make(qapp, sweep600_dir, tmp_path):
         if quick:
             base = tmp_path / "library"
             base.mkdir(exist_ok=True)
-            quick_batch.remember_places(prefs, base, tmp_path / "scans", box_folders=False)
+            quick_batch.remember_places(prefs, base, box_folders=False)
         rigs.append(Rig(sweep600_dir, prefs))
         return rigs[-1]
 
