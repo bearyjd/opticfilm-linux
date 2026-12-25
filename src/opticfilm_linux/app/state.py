@@ -115,6 +115,11 @@ class FinishView:
     rejected: tuple[tuple[int, int], ...] = ()  # (tray, position) whose pictures go for good
     remaining: bool = False  # already finished: this removes what an earlier finish left
     rescanned: tuple[tuple[int, int], ...] = ()  # (tray, sweep) the go approves; see finish.py
+    unlooked: tuple[tuple[int, int], ...] = ()  # (tray, count) accepted by the app alone
+    trays: tuple[int, ...] = ()  # trays whose working scans the go removes
+    token: int = 0  # which check this is: the go names it, and a newer check replaces it
+    checking: bool = False  # the check is still running: nothing to approve yet
+    changed: bool = False  # the go found something different from what was shown
 
 
 LoadPhase = Literal["idle", "jogging", "await_reinsert", "loading", "done", "failed"]

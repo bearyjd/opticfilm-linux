@@ -115,3 +115,42 @@ def test_an_ordinary_batch_is_not_offered_finishing(qapp, sweep600_dir, tmp_path
         assert _find(plain, "finishCollectionAction").property("visible") is False
     finally:
         plain.close()
+
+
+# --- review of #183 ---
+
+
+def test_reopening_after_cancel_never_shows_the_old_ready_check(rig, tmp_path):
+    """Open, Cancel while checking, reject a slide, open again: no old text or button."""
+    _open_dialog(rig)
+    dialog = _find(rig, "finishCollectionClose")
+    QMetaObject.invokeMethod(dialog, "click")  # Cancel
+    rig.wait(lambda: not rig.bridge.hasFinish)
+    store = rig.controller._session.store
+    tray = store.snapshot().trays[0]
+    slides = tuple(
+        dataclasses.replace(s, status=s.status.PENDING, owner_decided=True) for s in tray.slides
+    )
+    store.update_tray(1, slides=slides)  # every slide rejected now
+    action = _find(rig, "finishCollectionAction")
+    QMetaObject.invokeMethod(action, "trigger")
+    rig.wait(lambda: rig.bridge.hasFinish)
+    assert rig.bridge.finishChecking or "tray 1: slide 1, 2" in rig.bridge.finishText
+    assert not (rig.bridge.finishChecking and rig.bridge.finishReady)
+    rig.wait(lambda: rig.bridge.finishReady)
+    assert "tray 1: slide 1, 2" in _find(rig, "finishCollectionText").property("text")
+    assert _sweeps(tmp_path)
+
+
+def test_slides_nobody_looked_at_are_named_and_never_called_decided(rig):
+    store = rig.controller._session.store
+    tray = store.snapshot().trays[0]
+    slides = tuple(
+        dataclasses.replace(s, owner_decided=False) if s.position == 1 else s for s in tray.slides
+    )
+    store.update_tray(1, slides=slides)
+    _open_dialog(rig)
+    rig.wait(lambda: rig.bridge.finishReady)
+    text = _find(rig, "finishCollectionText").property("text")
+    assert "nobody has looked at 1 of the slides the app accepted (tray 1: 1)" in text
+    assert "Every slide is decided" not in text

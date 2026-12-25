@@ -12,8 +12,14 @@ from opticfilm_linux.app.state import AppState
 
 READY = (
     "Every slide is decided and every exported file matches what was written. Finishing "
-    "removes this collection's working scans; the exported files and the batch file stay. "
-    "After that a slide can only be changed by scanning it again."
+    "removes this collection's working scans (raw scans and full-size previews); the exported "
+    "files and the batch file stay. After that a slide can only be changed by scanning it again."
+)
+READY_UNLOOKED = (
+    "Every exported file matches what was written, but nobody has looked at {count} of the "
+    "slides the app accepted ({named}). Their exports stay. Finishing removes this collection's "
+    "working scans (raw scans and full-size previews); the exported files and the batch file "
+    "stay. After that a slide can only be changed by scanning it again."
 )
 DONE = (
     "Collection finished. Removed {size} of working scans. A slide can now only be changed by "
@@ -24,6 +30,7 @@ REMAINING = (
     "This collection is finished, but some of its working scans are still there. This removes "
     "them; the exported files and the batch file stay."
 )
+CHANGED = "Something changed since the last check, so nothing was removed. Read this again.\n\n"
 
 
 def _rejected_text(rejected: tuple[tuple[int, int], ...]) -> str:
@@ -43,12 +50,22 @@ def finish_text(state: AppState) -> str:
         return ""
     if view.freed is not None:
         return " ".join((DONE.format(size=bytes_text(view.freed)), *view.kept))
+    if view.checking:
+        return CHECKING
     if view.running:
         return "Removing the working scans…"
     if view.problems:
         return "Nothing was removed:\n" + "\n".join(f"• {p}" for p in view.problems)
-    lead = REMAINING if view.remaining else READY + _rejected_text(view.rejected)
-    return lead + _rescanned_text(view.rescanned)
+    lead = REMAINING if view.remaining else _ready_text(view.unlooked)
+    note = CHANGED if view.changed else ""
+    return note + lead + _rejected_text(view.rejected) + _rescanned_text(view.rescanned)
+
+
+def _ready_text(unlooked: tuple[tuple[int, int], ...]) -> str:
+    if not unlooked:
+        return READY
+    named = "; ".join(f"tray {n}: {c}" for n, c in unlooked)
+    return READY_UNLOOKED.format(count=sum(c for _, c in unlooked), named=named)
 
 
 def _rescanned_text(rescanned: tuple[tuple[int, int], ...]) -> str:
@@ -80,9 +97,14 @@ class FinishBridge(WorkflowBridge):
     finishReady = Property(  # noqa: N815
         bool,
         lambda self: bool(
-            (v := self._finish()) and not v.problems and not v.running and v.freed is None
+            (v := self._finish())
+            and not (v.checking or v.problems or v.running)
+            and v.freed is None
         ),
         notify=finishChanged,
+    )
+    finishChecking = Property(  # noqa: N815
+        bool, lambda self: bool((v := self._finish()) and v.checking), notify=finishChanged
     )
     finishRunning = Property(  # noqa: N815
         bool, lambda self: bool((v := self._finish()) and v.running), notify=finishChanged
@@ -103,8 +125,12 @@ class FinishBridge(WorkflowBridge):
 
     @Slot()
     def confirmFinishCollection(self) -> None:  # noqa: N802
+        """The go for the check this window shows: its token goes with it."""
+        view = self._finish()
+        if view is None:
+            return
         self._flush_now()
-        self._controller.confirm_finish_collection()
+        self._controller.confirm_finish_collection(view.token)
 
     @Slot()
     def dismissFinishCollection(self) -> None:  # noqa: N802

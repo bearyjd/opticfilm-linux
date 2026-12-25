@@ -29,10 +29,24 @@ NOT_WORK_AREA = (
 KEEP_RAW = "Keep raw scans is on, so the working scans are kept."
 NOTHING_SCANNED = "Nothing has been scanned in this collection yet."
 CHANGED = "The collection changed while it was being checked; try again."
+SHOWN_CHANGED = (
+    "Something changed since this check was shown, so nothing was removed. Read the new check "
+    "below before finishing."
+)
 # Why the app refuses right now (its ``busy``); the texts live here beside the rest
 SCANNING = "A scan is running; finish the collection after it."
 HOLDER_MOVING = "The holder is moving; finish the collection after it."
 SCANNER_CUT_OFF = "A scan was cut off; confirm the scanner reset first, then finish."
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What the owner reads before the go; the go removes nothing unless it is still so."""
+
+    rejected: tuple[tuple[int, int], ...] = ()  # (tray, position) whose pictures go for good
+    rescanned: tuple[tuple[int, int], ...] = ()  # (tray, sweep version) the go approves
+    unlooked: tuple[tuple[int, int], ...] = ()  # (tray, count) accepted by the app alone
+    trays: tuple[int, ...] = ()  # trays whose working scans the go removes
 
 
 @dataclass(frozen=True)
@@ -80,7 +94,7 @@ def _slide_problems(tray: TrayRecord) -> list[str]:
     return list(dict.fromkeys(found))  # "scanned again" once per tray
 
 
-def _tray_problems(tray: TrayRecord) -> list[str]:
+def _tray_problems(manifest: BatchManifest, tray: TrayRecord) -> list[str]:
     n = tray.number
     if tray.stage is TrayStage.FAILED:
         return [f"Tray {n} failed ({tray.error or 'no reason given'}); scan it again first."]
@@ -98,7 +112,8 @@ def _tray_problems(tray: TrayRecord) -> list[str]:
         ]
     except BatchError as exc:
         return [f"Tray {n}: {exc}."]
-    return []
+    receipt = export.render_receipt_problem(manifest, tray)
+    return [f"Tray {n}: {receipt}."] if receipt else []
 
 
 def rejected_slides(manifest: BatchManifest) -> tuple[tuple[int, int], ...]:
@@ -124,6 +139,42 @@ def rescanned(manifest: BatchManifest) -> tuple[tuple[int, int], ...]:
     )
 
 
+def unlooked(manifest: BatchManifest) -> tuple[tuple[int, int], ...]:
+    """(tray, count) of slides accepted by the app that the owner never decided on. Finishing
+    keeps their exports, but nobody has looked at them; the dialog says so before the go."""
+    counts = (
+        (t.number, sum(s.status is SlideStatus.ACCEPTED and not s.owner_decided for s in t.slides))
+        for t in manifest.trays
+        if not t.raw_removed
+    )
+    return tuple((number, count) for number, count in counts if count)
+
+
+def shown(store: BatchStore) -> Shown:
+    """The facts a check shows, read fresh: compared again at the go. Reads the tray folders."""
+    manifest = store.snapshot()
+    trays = tuple(t.number for t in manifest.trays if _needs_cleaning(store, t))
+    # a tray marked removed whose sweeps are still there is named too: they go with the go
+    with_sweeps = dataclasses.replace(
+        manifest,
+        trays=tuple(
+            dataclasses.replace(t, raw_removed=False) for t in manifest.trays if t.number in trays
+        ),
+    )
+    return Shown(rejected_slides(with_sweeps), rescanned(manifest), unlooked(with_sweeps), trays)
+
+
+def sweeps_left(store: BatchStore) -> bool:
+    """A finished collection with recorded sweep folders still on disk (a removal cut off, even
+    after its tray was marked removed): Finish is offered again. Reads the tray folders."""
+    manifest = store.snapshot()
+    return (
+        manifest.finished
+        and not manifest.defaults.keep_raw
+        and any(_needs_cleaning(store, t) for t in manifest.trays)
+    )
+
+
 def remaining(manifest: BatchManifest) -> bool:
     """A finished collection whose removal was cut off or refused for some trays."""
     return (
@@ -144,7 +195,7 @@ def finish_problems(store: BatchStore, busy: str = "") -> tuple[str, ...]:
     if not manifest.trays:
         found.append(NOTHING_SCANNED)
     for tray in manifest.trays:
-        found.extend(_tray_problems(tray))
+        found.extend(_tray_problems(manifest, tray))
     return tuple(found)
 
 
@@ -167,23 +218,42 @@ def _needs_cleaning(store: BatchStore, tray: TrayRecord) -> bool:
     return any(store.tray_dir(tray.number).glob("sweep-*"))
 
 
+def _remove(store: BatchStore, tray: TrayRecord, approved: Mapping[int, int]) -> int:
+    if tray.raw_removed and tray.finished:  # committed earlier, cut off part way
+        return export.finish_committed_removal(store, tray.number)
+    return export.cleanup_raw(store, tray.number, approved_sweep=approved.get(tray.number, 0))
+
+
+def _check_shown(store: BatchStore, expected: Shown | None) -> None:
+    if expected is not None and shown(store) != expected:
+        raise FinishRefused((SHOWN_CHANGED,))
+
+
 def finish_collection(
-    store: BatchStore, *, busy: str = "", approved: Mapping[int, int] | None = None
+    store: BatchStore,
+    *,
+    busy: str = "",
+    approved: Mapping[int, int] | None = None,
+    expected: Shown | None = None,
 ) -> FinishResult:
     """End the collection and remove its working scans; a second call finishes an interrupted one.
 
     ``busy`` is the app's plain reason why nothing may happen now (a scan, export or cleaning
     running, an interrupted scan), or "". ``approved`` maps each re-scanned tray the owner was
     shown to the sweep version shown; a re-scanned tray not named there, or scanned again since,
-    keeps its raw. Raises ``FinishRefused`` before removing anything."""
+    keeps its raw. ``expected``: what the owner was shown; anything different refuses.
+    Raises ``FinishRefused`` before removing anything."""
     evidence = store.snapshot()
     if not evidence.finished:
         problems = finish_problems(store, busy)
         if problems:
             raise FinishRefused(problems)
+        _check_shown(store, expected)
         _mark_finished(store, evidence)
     elif busy or not evidence.work_area:
         raise FinishRefused((busy or NOT_WORK_AREA,))
+    else:
+        _check_shown(store, expected)
     manifest = store.snapshot()
     if manifest.defaults.keep_raw:
         return FinishResult(0, (KEEP_RAW,))
@@ -191,9 +261,13 @@ def finish_collection(
     for tray in manifest.trays:
         if not _needs_cleaning(store, tray):
             continue
-        try:
-            sweep = (approved or {}).get(tray.number, 0)
-            freed += export.cleanup_raw(store, tray.number, approved_sweep=sweep)
-        except CleanupRefused as exc:
+        try:  # one tray's doubt keeps that tray; the others still go
+            freed += _remove(store, tray, approved or {})
+        except export.ExportVerificationFailed as exc:
+            kept.append(
+                f"Tray {tray.number}: its working scans are kept: slide {exc.position}'s "
+                "exported file is changed or missing; export it again, then finish again."
+            )
+        except (CleanupRefused, BatchError) as exc:
             kept.append(f"Tray {tray.number}: its working scans are kept: {exc}.")
     return FinishResult(freed, tuple(kept))

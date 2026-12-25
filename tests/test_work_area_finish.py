@@ -261,9 +261,10 @@ def test_an_interrupted_clean_is_finished_by_the_next_finish(collection, monkeyp
         raise OSError("power cut")
 
     monkeypatch.setattr(export.shutil, "rmtree", power_cut)
-    with pytest.raises(Exception, match="power cut"):
-        finish.finish_collection(store)
+    result = finish.finish_collection(store)  # the tray is kept and said so; nothing escapes
+    assert "power cut" in " ".join(result.kept)
     assert calls and store.snapshot().finished  # the approval is durable
+    assert finish.sweeps_left(store)  # and Finish is offered again
     monkeypatch.setattr(export.shutil, "rmtree", rmtree)
     result = finish.finish_collection(store)
     assert not store.sweep_dir(1, 1).exists() and result.kept == ()
@@ -373,3 +374,131 @@ def test_a_set_aside_rescan_is_left_alone(collection):
     (unused / "scan").write_bytes(b"a failed re-scan")
     finish.finish_collection(store)
     assert not store.sweep_dir(1, 1).exists() and (unused / "scan").is_file()
+
+
+# --- review of #183 ---
+
+
+def test_a_removal_cut_off_part_way_through_a_sweep_is_finished_later(collection, monkeypatch):
+    """raw_removed is written before the folders go: a cut part way leaves it set and a sweep
+    half there. Finish is still offered, and the next one removes the rest."""
+    store, jpeg = collection
+    real = export.shutil.rmtree
+
+    def cut(path):
+        next(path.iterdir()).unlink()  # part of the sweep is gone
+        raise KeyboardInterrupt  # then the power goes
+
+    monkeypatch.setattr(export.shutil, "rmtree", cut)
+    with pytest.raises(KeyboardInterrupt):
+        finish.finish_collection(store)
+    monkeypatch.setattr(export.shutil, "rmtree", real)
+    manifest = store.snapshot()
+    assert manifest.trays[0].raw_removed and not finish.remaining(manifest)
+    assert finish.sweeps_left(store)  # what offers it again
+    result = finish.finish_collection(store)
+    assert result.kept == () and not store.sweep_dir(1, 1).exists()
+    assert not finish.sweeps_left(store) and jpeg.exists()
+
+
+def test_a_committed_removal_still_reads_the_exports_back_first(collection, monkeypatch):
+    store, jpeg = collection
+    monkeypatch.setattr(export.shutil, "rmtree", lambda _p: (_ for _ in ()).throw(OSError("cut")))
+    finish.finish_collection(store)
+    monkeypatch.undo()
+    jpeg.write_bytes(b"changed")
+    result = finish.finish_collection(store)
+    assert "changed or missing" in " ".join(result.kept) or "verification" in " ".join(result.kept)
+    assert store.sweep_dir(1, 1).exists()
+
+
+def _second_tray(store):
+    tray = store.snapshot().trays[0]
+    store.update(
+        lambda m: dataclasses.replace(m, trays=(*m.trays, dataclasses.replace(tray, number=2)))
+    )
+    raw = store.sweep_dir(2, 1)
+    raw.mkdir(parents=True)
+    (raw / "scan").write_bytes(b"precious raw scan 2")
+
+
+def test_a_changed_export_keeps_its_tray_and_the_others_still_go(collection, monkeypatch):
+    store, _jpeg = collection
+    _second_tray(store)
+    real = export.cleanup_raw
+
+    def tray_one_changed(s, number, **kwargs):
+        if number == 1:
+            raise export.ExportVerificationFailed(1, 1, ValueError("digest differs"))
+        return real(s, number, **kwargs)
+
+    monkeypatch.setattr(export, "cleanup_raw", tray_one_changed)
+    result = finish.finish_collection(store)
+    assert len(result.kept) == 1 and "Tray 1" in result.kept[0] and "slide 1" in result.kept[0]
+    assert store.sweep_dir(1, 1).exists() and not store.sweep_dir(2, 1).exists()
+
+
+def test_exports_written_with_other_settings_keep_everything(collection):
+    """An ordinary automatic batch refuses ("export settings differ"); finishing must too."""
+    store, _ = collection
+    store.update(
+        lambda m: dataclasses.replace(
+            m,
+            defaults=dataclasses.replace(m.defaults, auto_export=True, jpeg_size="3600"),
+        )
+    )
+    problems = finish.finish_problems(store)
+    assert any("settings" in p for p in problems)
+    with pytest.raises(finish.FinishRefused):
+        finish.finish_collection(store)
+    assert _raw_kept(store)
+
+
+def test_at_the_go_exports_with_other_settings_are_still_refused(collection):
+    store, _ = collection
+    finish._mark_finished(store, store.snapshot())  # approved, as after a check
+    store.update(
+        lambda m: dataclasses.replace(
+            m, defaults=dataclasses.replace(m.defaults, auto_export=True, jpeg_size="3600")
+        )
+    )
+    result = finish.finish_collection(store)
+    assert "settings" in " ".join(result.kept) and store.sweep_dir(1, 1).exists()
+
+
+def test_slides_accepted_only_by_the_app_are_counted_by_tray(collection):
+    store, _ = collection
+    _set_slide(store, 1, owner_decided=False)
+    assert finish.unlooked(store.snapshot()) == ((1, 1),)
+    assert finish.shown(store).unlooked == ((1, 1),)
+
+
+def test_the_go_refuses_when_what_was_shown_has_changed(collection):
+    store, _ = collection
+    seen = finish.shown(store)
+    _set_slide(store, 1, status=PENDING, owner_decided=True)  # rejected after the check
+    with pytest.raises(finish.FinishRefused) as refused:
+        finish.finish_collection(store, expected=seen)
+    assert refused.value.reasons == (finish.SHOWN_CHANGED,)
+    assert _raw_kept(store) and not store.snapshot().finished
+
+
+def test_remaining_scans_are_refused_too_when_a_slide_was_rejected_since(collection, monkeypatch):
+    store, _ = collection
+    monkeypatch.setattr(export.shutil, "rmtree", lambda _p: (_ for _ in ()).throw(OSError("cut")))
+    finish.finish_collection(store)
+    monkeypatch.undo()
+    seen = finish.shown(store)
+    assert seen.rejected == ((1, 2),)  # named although the tray is marked removed
+    _set_slide(store, 1, status=PENDING, owner_decided=True)  # rejected after finishing
+    with pytest.raises(finish.FinishRefused) as refused:
+        finish.finish_collection(store, expected=seen)
+    assert refused.value.reasons == (finish.SHOWN_CHANGED,)
+    assert store.sweep_dir(1, 1).exists()
+
+
+def test_the_busy_reason_at_the_go_refuses(collection):
+    store, _ = collection
+    with pytest.raises(finish.FinishRefused) as refused:
+        finish.finish_collection(store, busy=finish.SCANNING)
+    assert refused.value.reasons[0] == finish.SCANNING and _raw_kept(store)

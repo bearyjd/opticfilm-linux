@@ -56,6 +56,7 @@ from opticfilm_linux.app.state import (
 from opticfilm_linux.app.status import CachedStatusScanner, StatusPoller
 from opticfilm_linux.app.switch_commands import SwitchCommands
 from opticfilm_linux.app.workflow_settings import WorkflowSettings
+from opticfilm_linux.batch import finish
 from opticfilm_linux.batch.events import ScanFinished, SlideUpdated, TrayFailed, TrayStageChanged
 from opticfilm_linux.batch.manifest import ManifestFormatError
 from opticfilm_linux.batch.model import (
@@ -454,7 +455,9 @@ class Controller(
         manifest = session.store.snapshot()
         trays = manifest.trays
         order = self._sheet_selection_order(manifest)
+        sweeps_left = finish.sweeps_left(session.store)  # a removal cut off before a restart
         with self._lock:
+            self._finish_sweeps_left = sweeps_left
             self._next_latch_sequence()
             self._latch_applied = self._latch_sequence
             self._session = session
@@ -696,7 +699,7 @@ class Controller(
             )
         )
         self._state = dataclasses.replace(
-            self._state,
+            self._with_finish_left(self._state),
             undo_label=self._selection_undo_label(),
             follow_revision=self._follow_revision,
             scan_openings=self._scan_openings,

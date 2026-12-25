@@ -661,14 +661,51 @@ def _cleanup_policy(
     released = manifest.first_tray_released and manifest.released_render == _release_defaults(
         manifest.defaults
     )
-    if tray.finished:
-        return  # the owner finished the collection: that is the approval, for these settings too
+    if tray.finished:  # the owner finished the collection: that is the approval to release
+        if automatic:  # but never of exports written with other settings (review of #183)
+            _check_render_receipts(manifest, tray)
+        return
     if automatic and not released and not (release_first and _release_candidate(manifest, number)):
         raise CleanupPolicyRefused(
             "the first held tray requires explicit owner release for these settings"
         )
     if automatic:
         _check_render_receipts(manifest, tray)
+
+
+def render_receipt_problem(manifest: BatchManifest, tray: TrayRecord) -> str:
+    """Why an automatic batch's cleanup would refuse this tray's exports, or "": they were
+    written with other export settings, or carry no settings receipt."""
+    automatic = manifest.defaults.auto_export or any(
+        t.auto not in ("", "off") for t in manifest.trays
+    )
+    if not automatic:
+        return ""
+    try:
+        _check_render_receipts(manifest, tray)
+    except CleanupPolicyRefused as exc:
+        return str(exc)
+    return ""
+
+
+def finish_committed_removal(store: BatchStore, number: int) -> int:
+    """A finished tray whose removal was committed (``raw_removed``) but cut off: remove the
+    sweep folders it recorded, however far the cut-off removal got. Its exports are read back
+    first; links are removed, never followed. Returns the bytes freed."""
+    tray = _tray(store.snapshot(), number)
+    if not (tray.finished and tray.raw_removed):
+        raise CleanupPolicyRefused(f"tray {number} has no committed removal to finish")
+    _verify_export(tray, jpeg_only=False)
+    freed = 0
+    for sweep in tray.cleanup_sweeps:
+        path = store.sweep_dir(number, sweep)
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            freed += _folder_size(path)
+            shutil.rmtree(path)
+    _record_cleanup_complete(store, tray)
+    return freed + drop_turn_masters(store, number)
 
 
 def _recheck_released_raw(store: BatchStore, manifest: BatchManifest, number: int) -> None:

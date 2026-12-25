@@ -50,7 +50,7 @@ Kirigami.Dialog {
         }
         QQC2.ProgressBar {
             Layout.fillWidth: true
-            visible: bridge.finishRunning || !bridge.hasFinish
+            visible: bridge.finishRunning || bridge.finishChecking || !bridge.hasFinish
             indeterminate: true
         }
     }
