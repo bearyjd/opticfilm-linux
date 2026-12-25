@@ -19,6 +19,20 @@
       The scanner driver is a separate program that is not part of this package.
     </p>
   </description>
+  <branding>
+    <color type="primary" scheme_preference="light">#f3c9a5</color>
+    <color type="primary" scheme_preference="dark">#4a1a52</color>
+  </branding>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Review a contact sheet of scanned trays (demo pictures)</caption>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/bearyjd/opticfilm-linux/main/docs/images/review-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Start a new batch</caption>
+      <image type="source" width="1280" height="860">https://raw.githubusercontent.com/bearyjd/opticfilm-linux/main/docs/images/start-dark.png</image>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">io.github.bearyjd.OpticFilmLinux.desktop</launchable>
   <provides>
     <binary>opticfilm</binary>

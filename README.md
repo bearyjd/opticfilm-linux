@@ -1,10 +1,26 @@
+<div align="center">
+
+<img src="packaging/flatpak/io.github.bearyjd.OpticFilmLinux.svg" width="128" height="128" alt="">
+
 # opticfilm-linux
+
+Scan mounted slides on Linux, four at a time, and review them before you export.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.png">
+  <img src="docs/images/review-light.png" width="820" alt="The review window: trays on the left, a contact sheet of slides in the middle and one enlarged slide with Before, After and Accept buttons on the right">
+</picture>
+
+<sub>The desktop app in demo mode, with drawn pictures instead of real scans.</sub>
+
+</div>
 
 Native Linux support for the **Plustek OpticFilm 135i** film scanner (USB `07b3:1436`): scan a
 four-slide holder and get finished, enhanced slides.
 
-> **Status: early development. Real scanning has worked in limited tests on one unit; it is not
-> yet reliable for a full tray at high resolution.** Not affiliated with Plustek. See
+> **Status: early development. Real scanning has worked on one unit,
+> including 14 holders over two days at 3600 dpi; it has not been tested widely enough to call
+> it reliable.** Not affiliated with Plustek. See
 > [Real scanner status](#real-scanner-status).
 
 ## What works today
@@ -36,6 +52,9 @@ Verified natively on Linux:
   "poll timed out, continuing" warnings that the per-frame diagnostics do not count. One run on
   one scanner is not a reliability figure.
 - On 2026-11-01, a supervised five-swap holder series and a full tray at 7200 dpi passed on one unit with one operator. This is a solid series, not a reliability figure.
+- On 2026-12-24 and 2026-12-25, the owner scanned 14 holders of real slides (54 slides) at 3600 dpi
+  with infrared from the desktop app: 3 holders on the first day, 11 on the second. Every holder
+  was saved and exported. One unit, one operator; it is not a reliability figure.
 - The scanner's front-panel Eject button, through the driver's `watch` command: one press, one
   eject.
 - The same button through the always-on watcher service (2026-10-31, one unit, one press, scanner
@@ -158,8 +177,9 @@ ofscan batch export ~/slides/trips --out ~/Pictures/scans
   accepted automatically; flagged ones (very dark, very bright, clipped, dusty) wait for you.
   A choice you make on a slide is never overwritten later.
 - **Raw scans are kept** in the batch folder (about 0.9 GB per tray at 3600 dpi, 3.5 GB at 7200; see [performance](docs/performance.md)), so settings can
-  change without re-scanning. They are removed only by the explicit raw cleanup of an exported
-  tray, never automatically. Export always recomputes slides from the raw scans.
+  change without re-scanning. They are kept unless you remove them for an exported tray, or turn
+  off **Keep raw scans after export** with automatic export on and release the first tray; later
+  trays are then freed once their exports are verified. Export always recomputes slides from the raw scans.
 - Real-scanner use is limited to what is listed under [Real scanner status](#real-scanner-status);
   most of the batch engine is tested against the fake scanner.
 

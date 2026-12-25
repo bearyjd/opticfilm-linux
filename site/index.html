@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>OpticFilm Linux: scan slides with a Plustek OpticFilm 135i</title>
+<meta name="description" content="A free Linux app that scans four-slide holders with the Plustek OpticFilm 135i, cleans up the pictures and helps you review them. Early development.">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Righteous-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="hero">
+  <nav class="wrap bar" aria-label="Page">
+    <a class="brand" href="#top" id="top"><img src="images/icon.svg" alt="" width="40" height="40">OpticFilm Linux</a>
+    <ul>
+      <li><a href="#status">Status</a></li>
+      <li><a href="#install">Install</a></li>
+      <li><a href="https://github.com/bearyjd/opticfilm-linux">Source</a></li>
+    </ul>
+  </nav>
+  <div class="wrap pitch">
+    <h1>Four slides in.<br>Finished pictures out.</h1>
+    <p class="lead">OpticFilm Linux scans slides with the <strong>Plustek OpticFilm 135i</strong>, cleans up dust and faded colour, and lets you review the results before you export them.</p>
+    <p class="early"><strong>Early development.</strong> Real scanning has worked on one unit, including 14 holders over two days at 3600 dpi; it has not been tested widely enough to call it reliable. Not affiliated with Plustek.</p>
+    <p class="go"><a class="pill" href="#install">Try it without a scanner</a> <a class="pill line" href="#status">Read the status first</a></p>
+  </div>
+  <svg class="sunset" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
+    <defs><linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3a8"/><stop offset="1" stop-color="#ffb540"/></linearGradient></defs>
+    <g transform="translate(600 162) scale(4.7)">
+      <path d="M-28.72 -4A29 29 0 0 1 28.72 -4Z" fill="url(#sun)"/>
+      <path d="M-28.96 -1.5A29 29 0 0 0 -28.79 3.5H28.79A29 29 0 0 0 28.96 -1.5Z" fill="#ffa03c"/>
+      <path d="M-28.26 6.5A29 29 0 0 0 -27.03 10.5H27.03A29 29 0 0 0 28.26 6.5Z" fill="#ff7a4a"/>
+      <path d="M-25.4 14A29 29 0 0 0 -23.12 17.5H23.12A29 29 0 0 0 25.4 14Z" fill="#ff5560"/>
+      <path d="M-19.46 21.5A29 29 0 0 0 -16.28 24H16.28A29 29 0 0 0 19.46 21.5Z" fill="#ff3d6e"/>
+    </g>
+    <path d="M0 300V236L120 190L230 240L340 184L450 254L560 232L640 260L770 180L870 238L980 196L1090 244L1200 186V300Z" fill="#160a38"/>
+  </svg>
+</header>
+
+<main id="main">
+  <figure class="wrap mount">
+    <picture>
+      <source srcset="images/review-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="images/review-light.png" width="1280" height="860" alt="The review window: a list of trays on the left, a contact sheet of three trays with four slides each in the middle, and one enlarged slide with Before, After and Accept buttons on the right.">
+    </picture>
+    <figcaption>The review window in demo mode. The pictures are drawn for this page; they are not real scans.</figcaption>
+  </figure>
+
+  <section class="wrap" aria-labelledby="does">
+    <h2 id="does">What it does</h2>
+    <dl class="does">
+      <div><dt>Splits the holder</dt><dd>One sweep of the holder becomes four separate slides, and empty windows are spotted.</dd></div>
+      <div><dt>Cleans each slide</dt><dd>Infrared dust and scratch removal, exposure and colour-fade restoration, negative inversion, grain reduction and sharpening.</dd></div>
+      <div><dt>Lets you decide</dt><dd>Compare before and after, then rotate, mirror or adjust. Slides that look very dark, very bright, clipped or dusty wait for you.</dd></div>
+      <div><dt>Exports safely</dt><dd>16-bit TIFF, or 8-bit PNG or JPEG, with an sRGB profile. Files are numbered, and a new export never replaces an old one.</dd></div>
+      <div><dt>Keeps the raw scans</dt><dd>Change a setting later without scanning again. They are kept unless you choose to have them removed after export.</dd></div>
+      <div><dt>Runs without hardware</dt><dd>A fake scanner replays a stored sweep, so you can try the whole app first.</dd></div>
+    </dl>
+  </section>
+
+  <section class="band" aria-labelledby="status">
+    <div class="wrap">
+      <h2 id="status">What works on a real scanner</h2>
+      <p>The evidence comes from supervised tests on a single scanner: one unit, one holder. It is not a general guarantee.</p>
+      <div class="two">
+        <div>
+          <h3>Has worked</h3>
+          <ul>
+            <li>All four slides in one tray at 600 dpi.</li>
+            <li>14 holders of real slides at 3600 dpi, over two days, with one operator.</li>
+            <li>A supervised five-swap holder series and a full tray at 7200 dpi, with one operator.</li>
+            <li>The scanner’s own Eject button.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Not proven, or known problems</h3>
+          <ul>
+            <li>None of these runs is a reliability figure.</li>
+            <li>Ejecting the holder from a cold start has timed out twice.</li>
+            <li>Image quality on real slides is not established.</li>
+            <li><strong>Load &amp; scan</strong> has never been run on the scanner. It is off by default: leave it off.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="care"><strong>Do not trust the word “ejected”.</strong> Check by hand that the holder is released, and never force it. If a scan fails, stop sending commands and follow <a href="https://github.com/bearyjd/opticfilm-linux#recovering-after-a-failed-scan">the recovery steps</a>.</p>
+      <p><a href="https://github.com/bearyjd/opticfilm-linux#real-scanner-status">Read the full test record in the README</a></p>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="hardware">
+    <h2 id="hardware">Supported scanner</h2>
+    <p class="big">Plustek OpticFilm 135i, and only that one.</p>
+    <p>Its USB id is <code>07b3:1436</code>. Pictures from any other scanner’s software can still be enhanced, one slide per image, with <code>ofscan enhance</code>. That path has no infrared data, so dust removal is off.</p>
+  </section>
+
+  <section class="wrap" aria-labelledby="install">
+    <h2 id="install">Install and try the demo</h2>
+    <p>There is no packaged download yet: you run it from the source. The desktop app needs your distribution’s PySide6 and Kirigami, not the ones from PyPI. On Fedora, with <code>git</code> and <code>uv</code> installed:</p>
+    <pre tabindex="0" aria-label="Install commands"><code>sudo dnf install python3-pyside6 kf6-kirigami
+git clone https://github.com/bearyjd/opticfilm-linux
+cd opticfilm-linux
+uv venv --system-site-packages --python /usr/bin/python3
+uv sync --python /usr/bin/python3</code></pre>
+    <p>Make a synthetic sweep, then open the app on the fake scanner:</p>
+    <pre tabindex="0" aria-label="Demo commands"><code>PYTHONPATH=tests uv run python -c "
+from pathlib import Path
+from synthetic import make_sweep
+from opticfilm_linux.sweepstore import save_sweep
+save_sweep(make_sweep(dpi=600, dust=12), Path('demo-sweep'))"
+uv run opticfilm --fake demo-sweep</code></pre>
+    <p>A real scanner also needs the separate driver, and the first load after switching it on is done by hand. Read <a href="https://github.com/bearyjd/opticfilm-linux#using-the-app-with-the-real-scanner">using the app with the real scanner</a> before you connect one.</p>
+    <figure class="mount small">
+      <picture>
+        <source srcset="images/start-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="images/start-light.png" width="1280" height="860" loading="lazy" alt="The start page: the OpticFilm Linux title with its icon above a form for a new batch, with fields for folder, name, description, date and export format.">
+      </picture>
+      <figcaption>The start page, where a new batch begins.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap" aria-labelledby="credit">
+    <h2 id="credit">Built on a community driver</h2>
+    <p>This project would not exist without <a href="https://github.com/cgillinger/opticfilm135i-linux">opticfilm135i-linux by cgillinger</a>, an unofficial community driver for the OpticFilm 135i.</p>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p><a href="https://github.com/bearyjd/opticfilm-linux">Source code</a> <a href="https://github.com/bearyjd/opticfilm-linux/issues">Report a problem</a> <a href="https://github.com/bearyjd/opticfilm-linux/blob/main/LICENSE">Licence: GPL-3.0-or-later</a> <a href="fonts/Righteous-OFL.txt">Title font: Righteous, OFL 1.1</a></p>
+  <p>Not affiliated with or endorsed by Plustek.</p>
+</footer>
+</body>
+</html>
