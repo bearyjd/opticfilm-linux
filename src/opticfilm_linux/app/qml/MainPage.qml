@@ -153,7 +153,7 @@ Kirigami.Page {
         id: rescanDialog
         objectName: "rescanSelectionDialog"
         title: qsTr("Re-scan tray %1?").arg(inspector.singleTray)
-        subtitle: qsTr("The old scan is kept on disk, but this tray's slide settings and choices are reset and it is enhanced again.")
+        subtitle: qsTr("The old scan is kept until you approve the new one and remove the raw scans. This tray's slide settings and choices are reset and it is enhanced again. If the re-scan fails, the tray goes back to the old scan. Slide numbers and labels stay. Files already exported stay where they are; exporting again writes new files beside them.")
         onConfirmed: bridge.rescan(inspector.singleTray)
     }
     ConfirmDialog {
@@ -163,7 +163,7 @@ Kirigami.Page {
         property int tray: 0
         property string rawBytes: "0"
         title: qsTr("Release raw cleanup for tray %1?").arg(tray)
-        subtitle: qsTr("This will remove approximately %1 bytes of raw scans from tray %2. Later trays will be freed automatically after verification. Raw scans can no longer be adjusted or exported again. Choosing Yes confirms that you have opened the delivered JPEGs for this tray and checked the results and settings.").arg(rawBytes).arg(tray)
+        subtitle: qsTr("This will remove approximately %1 bytes of raw scans from tray %2. If it was scanned again, its earlier scans are removed too. Later trays will be freed automatically after verification. Raw scans can no longer be adjusted or exported again. Choosing Yes confirms that you have opened the delivered JPEGs for this tray and checked the results and settings.").arg(rawBytes).arg(tray)
         onConfirmed: {
             if (tray === bridge.heldTray && !bridge.readonly)
                 bridge.confirmFreeHeld(tray);

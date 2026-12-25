@@ -202,7 +202,7 @@ def test_releasing_first_tray_schedules_verified_held_backlog(sweep600_dir, tmp_
     def verify(store, number):
         verified.append(number)
 
-    def cleanup(store, number, *, release_first=False):
+    def cleanup(store, number, *, release_first=False, approved_sweep=0):
         cleaned.append((number, threading.current_thread().name))
         store.update_tray(number, raw_removed=True)
         if release_first:
@@ -542,7 +542,7 @@ def test_invalid_destination_settings_leave_missing_destination_failure(sweep600
         c.shutdown()
 
 
-def _confirmed_first_cleanup(store, cancel, publish, numbers, *, release_first=False):
+def _confirmed_first_cleanup(store, cancel, publish, numbers, *, release_first=False, sweeps=None):
     assert not release_first
     store.update(
         lambda m: dataclasses.replace(
