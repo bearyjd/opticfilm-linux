@@ -361,6 +361,84 @@ def test_automatic_cleanup_waits_for_the_load_and_scan_then_runs(build, tmp_path
     assert next(t for t in store.snapshot().trays if t.number == 7).raw_removed
 
 
+def test_a_finished_first_tray_release_lets_load_and_scan_run_again(build, tmp_path, monkeypatch):  # noqa: F811
+    """The release counts as a raw removal while it runs and gives the count back when done:
+    otherwise Load & scan would wait for it for good."""
+    controller, scanner = build()
+    released(controller, scanner, tmp_path, auto_export=True)
+    patch_auto_cleanup(monkeypatch)
+    controller.confirm_free_held(1)
+    wait_until(controller, lambda: not controller._auto_active, SHORT)
+    settle(controller)
+    assert controller._raw_removing == 0
+    wait_until(controller, lambda: controller.state().can_load_and_scan, SHORT)
+    controller.load_and_scan()
+    scanned(controller, scanner)
+
+
+def add_partly_cleaned_tray(controller, number=7):
+    """A verified tray whose raw removal was started and must be finished."""
+    add_verified_tray(controller, number)
+    controller._session.store.update_tray(number, raw_removed=True)
+
+
+def test_finishing_a_started_cleanup_waits_for_the_load_and_scan(build, tmp_path, monkeypatch):  # noqa: F811
+    controller, scanner = build()
+    released(controller, scanner, tmp_path, auto_export=True)
+    cleaned, _reached = patch_auto_cleanup(monkeypatch)
+    ready = hold_ready(scanner)
+    controller.load_and_scan()
+    wait_phase(controller, "waiting_ready")
+    try:
+        add_partly_cleaned_tray(controller)
+        queue_automatic_cleanup(controller)
+        wait_until(controller, lambda: 7 in controller._raw_postponed, SHORT)
+        settle(controller)
+        assert 7 not in cleaned  # the tray marked raw_removed is held too
+    finally:
+        ready()
+    scanned(controller, scanner)
+    wait_until(controller, lambda: 7 in cleaned, SHORT)
+
+
+def test_postponed_cleanups_dropped_on_batch_change(build, tmp_path, monkeypatch):  # noqa: F811
+    """A cleanup still held back when its batch closes is never scheduled in the next batch.
+
+    No flow reaches this today: a close first stops a running Load & scan, and the closing batch
+    then runs its held-back cleanups itself. The reset on attach and detach is the second guard,
+    so the hold is kept through the batch change here by hand."""
+    controller, scanner = build()
+    released(controller, scanner, tmp_path, auto_export=True)
+    patch_auto_cleanup(monkeypatch)
+    scheduled = []
+    schedule = controller._schedule_auto
+
+    def spy(session, due):
+        scheduled.append((session.store.directory.name, frozenset(due)))
+        schedule(session, due)
+
+    monkeypatch.setattr(controller, "_schedule_auto", spy)
+    with controller._lock:
+        controller._raw_postponed.add(7)  # as a Load & scan in this batch left it
+    take = controller._take_postponed_cleanup
+    monkeypatch.setattr(controller, "_take_postponed_cleanup", lambda: None)  # still held
+    controller.new_batch(
+        tmp_path / "other",
+        "Other",
+        "",
+        None,
+        600,
+        auto_export=True,
+        export_dir=str(tmp_path / "a2"),
+    )
+    wait_until(controller, lambda: controller.state().batch_name == "Other", SHORT)
+    monkeypatch.setattr(controller, "_take_postponed_cleanup", take)  # the scan is over
+    controller._submit_auto_due()
+    settle(controller)
+    assert not [due for folder, due in scheduled if folder == "other" and 7 in due]
+    assert controller._raw_postponed == set()
+
+
 # -- the other guards are unchanged -------------------------------------------------------
 
 
