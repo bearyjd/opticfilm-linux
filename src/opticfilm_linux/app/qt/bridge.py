@@ -297,6 +297,8 @@ class Bridge(WorkflowBridge):
     section = _p(str, changed, lambda s, _: s.section)
     sectionSize = _p(int, changed, lambda s, _: s.section_size)  # noqa: N815
     canFinishBox = _p(bool, changed, lambda s, _: s.can_finish_box)  # noqa: N815
+    canQueueSection = _p(bool, changed, lambda s, _: s.can_queue_section)  # noqa: N815
+    queuedLayout = _p(str, changed, lambda s, _: s.queued_layout)  # noqa: N815
     scannerText = _p(str, changed, lambda s, _: s.scanner_text)  # noqa: N815
     holderLatchText = _p(str, changed, lambda s, _: s.holder_latch_text)  # noqa: N815
     holderLatchWarning = _p(bool, changed, lambda s, _: s.holder_latch_warning)  # noqa: N815
@@ -403,6 +405,10 @@ class Bridge(WorkflowBridge):
         self._drop_scan_intent()
         self._flush_now()
         self._controller.finish_box(next_box)
+
+    @Slot()
+    def cancelQueuedLayout(self) -> None:  # noqa: N802
+        self._controller.cancel_queued_layout()
 
     @Slot(str, bool)
     def openBatch(self, path: str, readonly: bool) -> None:  # noqa: N802

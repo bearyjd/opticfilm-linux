@@ -33,7 +33,12 @@ if TYPE_CHECKING:
 
 
 # The window's actions that would reach the next section before the owner has seen it.
-OFF_WHILE_CLOSING = {"can_finish_box": False, "can_scan": False, "can_load_and_scan": False}
+OFF_WHILE_CLOSING = {
+    "can_finish_box": False,
+    "can_queue_section": False,
+    "can_scan": False,
+    "can_load_and_scan": False,
+}
 
 
 class ReviewCommands:
@@ -45,7 +50,9 @@ class ReviewCommands:
                 return  # a second press (a key, a double click) while one is queued or running
             skipped = self._take_scan_openings()  # fixed now: a later choice cannot change it
         self._reserved_scan(
-            lambda runner: runner.scan_tray(skipped=skipped), "Could not start a scan"
+            lambda runner: runner.scan_tray(skipped=skipped),
+            "Could not start a scan",
+            new_holder=True,  # takes a queued Finish box
         )
 
     def rescan(self, number: int) -> None:
@@ -84,16 +91,27 @@ class ReviewCommands:
         return None
 
     def finish_box(self, next_box: bool = True) -> None:
+        """Close the section now, or, while a scan, repair or export runs, queue the change for
+        the next holder's scan press (one change at most: a later press replaces it)."""
         with self._lock:
-            refusal = self._section_refusal()
-            if refusal is None:
+            refusal = self._section_hard_refusal()
+            queue = refusal is None and (
+                self._queued_layout is not None or self._section_refusal() is not None
+            )
+            if queue:
+                refusal = self._queue_layout(next_box)
+            elif refusal is None:
                 self._scans_queued += 1  # reserve while queued, including against holder moves
                 self._section_pending = True
                 # Shown off at once: no refresh publishes while the section is written.
                 self._state = dataclasses.replace(self._state, **OFF_WHILE_CLOSING)
         if refusal is not None:
             self._set(_banner=Banner(refusal))
-            return
+        elif not queue:
+            self._advance_now(next_box)
+
+    def _advance_now(self, next_box: bool) -> None:
+        """The section change reserved by ``finish_box``, written on the writer."""
         reserved, advanced = True, False
 
         def release() -> None:

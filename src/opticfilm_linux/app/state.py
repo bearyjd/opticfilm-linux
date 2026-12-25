@@ -282,7 +282,9 @@ class AppState:
     box: int = 1
     section: str = "a"
     section_size: int = 140
-    can_finish_box: bool = False
+    can_finish_box: bool = False  # Finish box / Next section would apply at once
+    can_queue_section: bool = False  # ... would be queued for the next holder's scan press
+    queued_layout: str = ""  # the queued change, "Box 3" or "Section c"; "" if none
     holder_latch_text: str = holder_latch_text(HolderLatch.UNKNOWN)
     can_confirm_holder_latched: bool = False
     holder_latch_warning: bool = False

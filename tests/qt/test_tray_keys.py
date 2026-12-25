@@ -508,7 +508,7 @@ def test_a_second_scan_while_one_is_queued_is_refused(tray, monkeypatch):
     bridge, _root, _calls, _warnings = tray
     controller = bridge._controller
     submitted: list[str] = []
-    monkeypatch.setattr(controller, "_reserved_scan", lambda job, msg: submitted.append(msg))
+    monkeypatch.setattr(controller, "_reserved_scan", lambda job, msg, **_: submitted.append(msg))
     controller.scan()
     assert len(submitted) == 1
     controller._scans_queued = 1

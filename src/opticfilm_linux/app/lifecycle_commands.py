@@ -212,6 +212,7 @@ class LifecycleCommands:
             self._reset_load_phase()
             self._reset_load_scan()
             self._forget_scan_openings()
+            self._queued_layout = None  # a queued Finish box is not stored with the batch
         if session is not None:
             if session.poller is not None:
                 self._watch_poller = session.poller  # a read-only session keeps the earlier one

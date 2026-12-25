@@ -45,38 +45,62 @@ def location_is_active(manifest: BatchManifest, tray: TrayRecord) -> bool:
     )
 
 
-def advance_section(store: BatchStore, *, next_box: bool) -> None:
-    """Close the current section atomically; every subsequent scan starts a new tray."""
+NO_COLLECTION = "This batch has no collection; create a collection batch first."
+LAST_SECTION = "This is the last section; choose Finish box to start another box."
+
+
+def next_place(box: int, section: str, *, next_box: bool) -> tuple[int, str]:
+    """The box and section after ``box``/``section``; the last section has no next one."""
+    numeric = section.isdigit()
+    if next_box:
+        return box + 1, "01" if numeric else "a"
+    if section in ("f", "99"):
+        raise BatchError(LAST_SECTION)
+    return box, f"{int(section) + 1:02d}" if numeric else chr(ord(section) + 1)
+
+
+def advance_section(store: BatchStore, *, next_box: bool, for_next_holder: bool = False) -> None:
+    """Close the current section atomically; every subsequent scan starts a new tray.
+
+    ``for_next_holder``: a change queued during work, applied as the next holder's scan is pressed.
+    Earlier holders still being repaired keep their own place and carry on; a scan still running,
+    or a re-scan not yet back, still refuses it.
+    """
+    working = (TrayStage.SCANNING,) if for_next_holder else _WORKING
 
     def change(manifest: BatchManifest) -> BatchManifest:
         if not manifest.collection:
-            raise BatchError("This batch has no collection; create a collection batch first.")
-        if any(
-            t.stage in (TrayStage.SCANNING, TrayStage.SCANNED, TrayStage.ENHANCING)
-            for t in manifest.trays
-        ):
+            raise BatchError(NO_COLLECTION)
+        if any(t.stage in working for t in manifest.trays):
             raise BatchError(
                 "Wait for scanning and enhancement to finish before closing a section."
             )
-        if stranded := [t.number for t in manifest.trays if t.before_rescan is not None]:
-            raise BatchError(
-                f"Tray {stranded[0]} has not returned to its earlier scan yet; close and reopen "
-                "the batch before closing the section."
-            )
-        for tray in manifest.trays:
-            if location_is_active(manifest, tray) and unusable_rescan(
-                store.tray_dir(tray.number), tray
-            ):
-                raise BatchError(
-                    f"The re-scan of tray {tray.number} was saved but could not be processed; "
-                    "re-scan it before closing the section."
-                )
-        numeric = manifest.section.isdigit()
-        if next_box:
-            return replace(manifest, box=manifest.box + 1, section="01" if numeric else "a")
-        if manifest.section in ("f", "99"):
-            raise BatchError("This is the last section; choose Finish box to start another box.")
-        section = f"{int(manifest.section) + 1:02d}" if numeric else chr(ord(manifest.section) + 1)
-        return replace(manifest, section=section)
+        _check_rescans(store, manifest, for_next_holder)
+        box, section = next_place(manifest.box, manifest.section, next_box=next_box)
+        return replace(manifest, box=box, section=section)
 
     store.update(change)
+
+
+_WORKING = (TrayStage.SCANNING, TrayStage.SCANNED, TrayStage.ENHANCING)
+
+
+def _check_rescans(store: BatchStore, manifest: BatchManifest, for_next_holder: bool) -> None:
+    if stranded := [t for t in manifest.trays if t.before_rescan is not None]:
+        if for_next_holder and stranded[0].stage in _WORKING:
+            raise BatchError(
+                f"Wait for the re-scan of tray {stranded[0].number} to finish; the next holder "
+                "then goes to the new section."
+            )
+        raise BatchError(
+            f"Tray {stranded[0].number} has not returned to its earlier scan yet; close and reopen "
+            "the batch before closing the section."
+        )
+    for tray in manifest.trays:
+        if location_is_active(manifest, tray) and unusable_rescan(
+            store.tray_dir(tray.number), tray
+        ):
+            raise BatchError(
+                f"The re-scan of tray {tray.number} was saved but could not be processed; "
+                "re-scan it before closing the section."
+            )

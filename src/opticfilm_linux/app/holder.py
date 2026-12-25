@@ -368,9 +368,11 @@ class HolderCommands:
             return WAIT_SCAN
         return None
 
-    def _reserved_scan(self, job: Callable[[BatchRunner], None], message: str) -> None:
+    def _reserved_scan(
+        self, job: Callable[[BatchRunner], None], message: str, new_holder: bool = False
+    ) -> None:
         """Submit a scan, unless the holder is moving; the scan counts as queued until the
-        runner has it."""
+        runner has it. ``new_holder``: it takes a queued Finish box (not a re-scan)."""
         self._pause_metadata_update()
         with self._lock:
             refused = self._holder_busy
@@ -383,15 +385,21 @@ class HolderCommands:
             if not refused:
                 self._scans_queued += 1
                 self._snapshot_auto_eject()  # a later toggle waits for the next scan
+                layout = self._take_queued_layout() if new_holder else None
         if refused:
             self._set(_banner=Banner(WAIT_HOLDER))
             return
-        self._submit_reserved_scan(job, message)
+        self._submit_reserved_scan(job, message, layout)
 
-    def _submit_reserved_scan(self, job: Callable[[BatchRunner], None], message: str) -> None:
-        """Submit a scan already counted in ``_scans_queued`` (by the caller, under the lock)."""
+    def _submit_reserved_scan(
+        self, job: Callable[[BatchRunner], None], message: str, layout: bool | None = None
+    ) -> None:
+        """Submit a scan already counted in ``_scans_queued`` (by the caller, under the lock).
+        ``layout``: a queued section change this scan took; written first, before any motor."""
 
         def sequenced_job(runner):
+            if layout is not None:
+                self._apply_queued_layout(runner, layout)  # a failure starts no scan
             with self._lock:
                 runner.operation_sequence = self._next_latch_sequence()
             try:

@@ -36,6 +36,7 @@ from opticfilm_linux.app.load_and_scan import LOAD_READY_TIMEOUT_S, LoadAndScanC
 from opticfilm_linux.app.messages import failure_text, scanner_problem_text
 from opticfilm_linux.app.prefs import Prefs
 from opticfilm_linux.app.preview_tokens import PreviewTokens
+from opticfilm_linux.app.queued_layout import QueuedLayoutCommands
 from opticfilm_linux.app.recovery_checks import RecoveryChecks
 from opticfilm_linux.app.sandbox import host_terminal_hint
 from opticfilm_linux.app.scan_openings import ScanOpeningsCommands
@@ -102,6 +103,7 @@ class Controller(
     HolderCommands,
     LifecycleCommands,
     LoadAndScanCommands,
+    QueuedLayoutCommands,
     ReviewCommands,
     ScanOpeningsCommands,
     SelectionCommands,
@@ -167,6 +169,7 @@ class Controller(
         self._section_pending = False  # Finish box is reserved: tray rows select nothing
         self._section_closing = False  # a section is being closed: publish no refresh
         self._section_revision = 0  # grows with each closed section; older layouts are dropped
+        self._queued_layout: bool | None = None  # Finish box queued for the next holder
         self._selection = Selection()
         self._selection_order = ()
         self._manifest = None  # last manifest a refresh read; selection gestures patch from it
@@ -458,6 +461,7 @@ class Controller(
             entry = Attach(self._batch_session, session.store.directory, session.runner is None)
             self._attached = (*self._attached, entry)[-ATTACHES_KEPT:]
             self._forget_scan_openings()
+            self._queued_layout = None  # never carried into another batch or a reopen
             self._reset_load_phase()
             self._reset_load_scan()
             self._holder_latch = HolderLatch.UNKNOWN
@@ -694,6 +698,7 @@ class Controller(
             undo_label=self._selection_undo_label(),
             follow_revision=self._follow_revision,
             scan_openings=self._scan_openings,
+            **self._queued_layout_fields(session, manifest),
             **self._history_fields(session),
         )
 

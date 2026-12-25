@@ -274,6 +274,30 @@ QQC2.ScrollView {
             color: bridge.loadScanPhase === "failed" ? Theme.warn : Theme.text
             text: phaseTexts[bridge.loadScanPhase] || ""
         }
+        RowLayout {
+            objectName: "queuedLayoutRow"
+            // Finish box or Next section pressed while work runs: it applies at the next scan press
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing
+            Layout.rightMargin: Theme.spacing
+            visible: bridge.queuedLayout !== ""
+            spacing: Theme.spacing
+            QQC2.Label {
+                objectName: "queuedLayoutText"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Next holder → %1").arg(bridge.queuedLayout)
+            }
+            QQC2.Button {
+                objectName: "cancelQueuedLayout"
+                text: qsTr("Cancel")
+                icon.name: "dialog-cancel"
+                // Enter never cancels (some themes click any button on Enter)
+                Keys.onReturnPressed: event => event.accepted = true
+                Keys.onEnterPressed: event => event.accepted = true
+                onClicked: bridge.cancelQueuedLayout()
+            }
+        }
         GridLayout {
             id: scannerRow
             columns: area.compact ? 1 : 7

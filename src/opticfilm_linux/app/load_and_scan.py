@@ -255,9 +255,10 @@ class LoadAndScanCommands:
             self._scans_queued += 1
             self._snapshot_auto_eject()
             skipped = self._take_scan_openings()
+            layout = self._take_queued_layout()  # this holder goes to a queued box or section
             self._load_scan_phase = "scanning"
         self._submit_reserved_scan(
-            lambda runner: runner.scan_tray(skipped=skipped), "Could not start a scan"
+            lambda runner: runner.scan_tray(skipped=skipped), "Could not start a scan", layout
         )
         return None
 

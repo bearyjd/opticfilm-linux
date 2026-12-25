@@ -316,7 +316,7 @@ Kirigami.Page {
         defaultReject: true
         title: qsTr("Finish this box?")
         subtitle: qsTr("The batch moves on to the next box. Check that every tray of this box is scanned and reviewed.")
-        onConfirmed: if (bridge.canFinishBox) bridge.finishBox(true)
+        onConfirmed: if (bridge.canFinishBox || bridge.canQueueSection) bridge.finishBox(true)
     }
     ExportDialog {
         id: exportDialog
@@ -484,7 +484,7 @@ Kirigami.Page {
                     clip: true
                     text: qsTr("Next section")
                     visible: bridge.collection !== ""
-                    enabled: bridge.canFinishBox
+                    enabled: bridge.canFinishBox || bridge.canQueueSection
                     onClicked: bridge.finishBox(false)
                 }
                 QQC2.Button {
@@ -496,7 +496,7 @@ Kirigami.Page {
                     clip: true
                     text: qsTr("Finish box")
                     visible: bridge.collection !== ""
-                    enabled: bridge.canFinishBox
+                    enabled: bridge.canFinishBox || bridge.canQueueSection
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     QQC2.ToolTip.text: qsTr("Finish box (F)")
