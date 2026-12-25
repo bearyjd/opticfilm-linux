@@ -136,7 +136,13 @@ def _work_problem(base: Path, work: Path) -> str:
     real_work, real_base = _real(work), _real(base)
     if _within(real_work, real_base) or _within(real_base, real_work):
         return INSIDE_LIBRARY
-    lost = places.lost_at_restart(real_work)  # by file system: /run/media/<user>/ is a drive
+    try:
+        lost = places.lost_at_restart(real_work)  # by file system: /run/media/<user>/ is a drive
+    except OSError as exc:  # never a silent yes: Create stays off and the note says why
+        return (
+            f"Whether working scans at {work} survive a restart could not be checked: the list "
+            f"of drives cannot be read ({exc.strerror or exc}). {CHANGE_WORK}"
+        )
     if lost:
         return f"Working scans at {work} would be lost: {lost}. {CHANGE_WORK}"
     if not os.access(_nearest_existing(real_work), os.W_OK | os.X_OK):

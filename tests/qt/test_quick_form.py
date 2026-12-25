@@ -176,6 +176,32 @@ def test_a_file_in_the_way_blocks_the_create(make, base):
     assert form.get("createBatch", "enabled") is False
 
 
+def test_an_unreadable_drive_list_blocks_create_and_says_so(make, base, tmp_path, monkeypatch):
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "/proc/self/mounts")
+
+    monkeypatch.setattr(places, "mounts", unreadable)
+    rig = make(base, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: "could not be checked" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_a_folder_check_that_fails_outright_blocks_create_and_says_so(make, base, monkeypatch):
+    """Whatever goes wrong in the check, Create stays off with a reason: never a silent yes."""
+
+    def broken(*_inputs):
+        raise RuntimeError("the check fell over")
+
+    monkeypatch.setattr(quick_batch, "collection_folder_note", broken)
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: "the check fell over" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
 def test_working_scans_inside_the_library_are_refused(make, base):
     rig = make(base, base / "scans")
     form = describe(rig)

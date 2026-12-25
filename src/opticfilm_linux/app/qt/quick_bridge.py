@@ -17,6 +17,7 @@ from opticfilm_linux.batch.folder_name import folder_name
 # Shown while the folder is being looked at: Create waits, so an existing folder is never used
 # without the owner seeing the note first
 CHECKING = "Checking the folder…"
+CHECK_FAILED = "Could not check the folder, so Create stays off"  # the error follows
 
 
 def _local(url: str) -> Path | None:
@@ -68,7 +69,7 @@ class QuickBridge(SwitchBridge):
 
     def _start_quick_checks(self) -> None:
         self._folder_check = DestinationCheck(
-            self, probe=quick_batch.collection_folder_note, pending=CHECKING
+            self, probe=quick_batch.collection_folder_note, pending=CHECKING, failed=CHECK_FAILED
         )
         self._folder_check.changed.connect(self.collectionFolderNoteChanged)
 

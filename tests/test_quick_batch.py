@@ -276,6 +276,20 @@ def test_a_drive_under_run_media_works_as_base_and_for_working_scans(tmp_path, m
     assert place_problem(drive / "slides", drive / "scans", "rome") == ""
 
 
+def test_an_unreadable_mount_table_keeps_create_off_with_a_reason(tmp_path, monkeypatch):
+    """A check that cannot be made says so and blocks; it never lets Create through silently."""
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "/proc/self/mounts")
+
+    monkeypatch.setattr(places, "mounts", unreadable)
+    base = _library(tmp_path)
+    problem = place_problem(base, tmp_path / "scans", "rome")
+    assert "could not be checked" in problem and "Permission denied" in problem
+    assert quick_batch.blocks(problem)
+    assert collection_folder_note(base, "rome", tmp_path / "scans") == problem
+
+
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")
 def test_working_scans_where_nothing_can_be_written_are_refused(tmp_path):
     base = _library(tmp_path)
