@@ -246,7 +246,7 @@ def test_next_section_after_the_last_is_refused_at_once(tmp_path, sweep600_dir):
         c.shutdown()
 
 
-def test_the_queue_is_dropped_when_the_batch_closes(tmp_path, sweep600_dir):
+def test_closing_keeps_the_queue_with_the_batch_and_changes_no_section(tmp_path, sweep600_dir):
     c, gate = _held_scan(sweep600_dir)
     try:
         path = tmp_path / "b"
@@ -259,16 +259,14 @@ def test_the_queue_is_dropped_when_the_batch_closes(tmp_path, sweep600_dir):
         wait_all_in_review(c, 1)
         c.close_batch()
         wait_until(c, lambda: c.state().batch_name is None)
-        assert c._queued_layout is None
+        assert c._queued_layout is None  # this window no longer holds it ...
         assert c.state().queued_layout == ""
         with BatchStore.open(path, readonly=True) as saved:
             assert (saved.snapshot().box, saved.snapshot().section) == (1, "a")
+            assert saved.snapshot().queued_layout == "box"  # ... the batch does
         c.open_batch(path)
         wait_until(c, lambda: c.state().can_scan)
-        assert c.state().queued_layout == ""
-        c.scan()
-        wait_all_in_review(c, 2)
-        assert _where(c) == (1, "a")
+        assert c.state().queued_layout == "Box 2"
     finally:
         gate.set()
         c.shutdown()

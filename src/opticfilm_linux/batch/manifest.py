@@ -53,6 +53,8 @@ def to_json(manifest: BatchManifest) -> str:
             del data[key]
     if not data["description"]:
         del data["description"]
+    if not data["queued_layout"]:
+        del data["queued_layout"]  # older versions never see it unless a change is queued
     _omit_tray_defaults(data["trays"])
     return json.dumps(data, indent=2)
 
@@ -308,6 +310,7 @@ def from_json(text: str) -> BatchManifest:
             section=data.get("section", "a"),
             section_size=data.get("section_size", 140),
             description=data.get("description", ""),
+            queued_layout=data.get("queued_layout", ""),
         )
     except ManifestFormatError:
         raise

@@ -98,11 +98,14 @@ class LoadAndScanCommands:
         poller = session.poller if session is not None else None
         status, sequence = poller.snapshot() if poller is not None else (ScannerStatus.UNKNOWN, 0)
         marker = interrupted.is_pending()  # storage: read outside the lock
+        queued = self._queued_layout_refusal(session)  # before the holder moves, not after
         self._pause_metadata_update()
         with self._lock:
             refusal = self._load_scan_refusal(session, status, sequence)
             if refusal is None and marker:
                 refusal = SCANNER_INTERRUPTED
+            if refusal is None and queued:
+                refusal = queued
             if refusal is None:
                 self._holder_busy = self._load_scan_owned = True
                 self._load_scan_phase = "loading"

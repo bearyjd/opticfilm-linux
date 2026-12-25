@@ -107,6 +107,7 @@ class LifecycleCommands:
         manifest = store.snapshot()
         with self._lock:
             previous = self._layout_commit
+            self._queue_place = (manifest.box, manifest.section)  # a queued change starts here
             self._layout_commit = LayoutCommit(
                 previous.revision + 1 if previous else 1,
                 manifest.collection,
@@ -212,7 +213,7 @@ class LifecycleCommands:
             self._reset_load_phase()
             self._reset_load_scan()
             self._forget_scan_openings()
-            self._queued_layout = None  # a queued Finish box is not stored with the batch
+            self._restore_queued_layout(None)  # kept in the batch file; shown again on open
         if session is not None:
             if session.poller is not None:
                 self._watch_poller = session.poller  # a read-only session keeps the earlier one

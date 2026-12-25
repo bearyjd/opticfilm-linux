@@ -170,6 +170,8 @@ class Controller(
         self._section_closing = False  # a section is being closed: publish no refresh
         self._section_revision = 0  # grows with each closed section; older layouts are dropped
         self._queued_layout: bool | None = None  # Finish box queued for the next holder
+        self._layout_in_flight: bool | None = None  # taken by a scan press, not yet written
+        self._queue_place: tuple[int, str] | None = None  # (box, section) as last written
         self._selection = Selection()
         self._selection_order = ()
         self._manifest = None  # last manifest a refresh read; selection gestures patch from it
@@ -461,7 +463,7 @@ class Controller(
             entry = Attach(self._batch_session, session.store.directory, session.runner is None)
             self._attached = (*self._attached, entry)[-ATTACHES_KEPT:]
             self._forget_scan_openings()
-            self._queued_layout = None  # never carried into another batch or a reopen
+            self._restore_queued_layout(manifest)  # this batch's own, kept in its file
             self._reset_load_phase()
             self._reset_load_scan()
             self._holder_latch = HolderLatch.UNKNOWN

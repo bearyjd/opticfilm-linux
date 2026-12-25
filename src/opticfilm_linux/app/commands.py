@@ -107,7 +107,9 @@ class ReviewCommands:
                 self._state = dataclasses.replace(self._state, **OFF_WHILE_CLOSING)
         if refusal is not None:
             self._set(_banner=Banner(refusal))
-        elif not queue:
+        elif queue:
+            self._keep_queued_layout(next_box)  # kept with the batch: a close or quit keeps it
+        else:
             self._advance_now(next_box)
 
     def _advance_now(self, next_box: bool) -> None:
