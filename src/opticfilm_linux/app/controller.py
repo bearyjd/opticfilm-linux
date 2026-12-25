@@ -59,6 +59,7 @@ from opticfilm_linux.batch.manifest import ManifestFormatError
 from opticfilm_linux.batch.model import (
     TrayStage,
 )
+from opticfilm_linux.batch.rescan import FELL_BACK
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchLocked, BatchStore
 from opticfilm_linux.scanner.base import (
@@ -588,6 +589,8 @@ class Controller(
                 }
         elif isinstance(event, TrayFailed):
             fallback = f"Tray {event.number} failed"
+            if FELL_BACK in event.message:
+                fallback = f"Tray {event.number}: {FELL_BACK}"
             self._banner = Banner(failure_text(event.message, fallback), event.message)
             self._updating = frozenset(k for k in self._updating if k[0] != event.number)
 

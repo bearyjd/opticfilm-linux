@@ -407,7 +407,7 @@ def test_empty_failed_tray_header_enables_rescan_confirmation(sheet_window):
     dialog = root.findChild(QObject, "rescanSelectionDialog")
     _wait(bridge, lambda: dialog.property("opened"))
     assert "tray 1" in dialog.property("title")
-    assert "old scan is kept on disk" in dialog.property("subtitle")
+    assert "old scan is kept until you approve the new one" in dialog.property("subtitle")
     assert QMetaObject.invokeMethod(dialog, "reject")
 
 

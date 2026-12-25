@@ -238,7 +238,7 @@ class SelectionCommands:
             self._selection_undo_label()
             if result.before:
                 self._undo = selection.push_undo(
-                    self._undo, selection.UndoEntry(label, result.before)
+                    self._undo, selection.UndoEntry(label, result.before, result.sweeps)
                 )
         self._bulk_result(result)
 
@@ -257,7 +257,7 @@ class SelectionCommands:
         self._run_selection_writer(job, "Could not undo selected slides")
 
     def _undo_render(self, runner, entry) -> None:
-        result = runner.restore_many(entry.before)
+        result = runner.restore_many(entry.before, entry.sweeps)
         with self._lock:
             self._undo, _ = selection.pop_undo(self._undo)
             self._auto_due.update(number for number, _ in result.before)
@@ -459,6 +459,7 @@ class SelectionCommands:
             "skipped": "their openings were not scanned",
             "not_editable": "their trays are not ready for review",
             "missing": "they no longer exist",
+            "rescanned": "they were scanned again since",
             "not_accepted": "they are not accepted",
         }
         groups = Counter(result.skipped.values())
