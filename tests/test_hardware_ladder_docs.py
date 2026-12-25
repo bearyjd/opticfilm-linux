@@ -12,7 +12,7 @@ LINKING_DOCS = ("ROADMAP.md", "ENV.md", "PRODUCTION.md")
 def test_ladder_lists_every_rung_and_switch():
     text = CHECKLIST.read_text()
     assert "## Hardware ladder for off-by-default switches" in text
-    for rung in ("H0", "H1", "H1b", "H2", "H3", "H4", "H5", "H6", "H7", "H8"):
+    for rung in ("H0", "H1", "H1b", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H9", "H10", "H11"):
         assert re.search(rf"^\| {rung} \|", text, re.M), rung
     for switch in (
         "OPTICFILM_SKIP_EMPTY",
@@ -21,6 +21,15 @@ def test_ladder_lists_every_rung_and_switch():
         "OPTICFILM_LOAD_AND_SCAN",
     ):
         assert switch in text, switch
+
+
+def test_session_checklist_covers_every_rung():
+    text = (ROOT / "docs" / "HARDWARE-SESSIONS.md").read_text()
+    rungs = re.findall(r"^\| (H\d+b?) \|", CHECKLIST.read_text(), re.M)
+    assert len(rungs) >= 13
+    for rung in rungs:
+        assert re.search(rf"\b{rung}\b", text), rung
+    assert "HARDWARE-SESSIONS.md" in CHECKLIST.read_text()
 
 
 def test_docs_link_to_ladder_not_to_local_plan():

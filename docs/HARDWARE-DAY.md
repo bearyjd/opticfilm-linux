@@ -1,8 +1,11 @@
 # Hardware day: first supervised trays
 
+> For the first trays only. To test skipping, automatic eject or Load & scan, use
+> [HARDWARE-SESSIONS.md](HARDWARE-SESSIONS.md); its "Before you start" still comes from here.
+
 Owner at the scanner, one tray at a time. Details: [PRODUCTION.md](PRODUCTION.md). `<repo>` is the
 main checkout. Defaults: 3600 dpi, auto-export on, skip-empty on, keep-raw on, auto-eject off,
-Load & scan off. Leave auto-eject and Load & scan off until the last section.
+Load & scan off. Leave auto-eject and Load & scan off.
 
 ## Before you start
 
@@ -66,11 +69,8 @@ Keys: `S` scan, `E` eject, `L` load next, `X` open export, `F` finish box (confi
 
 ## Then
 
-- [ ] Auto-eject: **Workflow settings…**, switch on **Automatic eject**, scan one tray.
-      It should eject once the scan has fully ended. A banner "Automatic eject skipped" is
-      the safe refusal. Look at the holder before pulling it. Switch it back off if unsure.
-- [ ] Load & scan: **Workflow settings…**, switch on **Load & scan**. After an eject, swap the
-      holder, press once (or Enter). Expect load, then scan.
+- [ ] Automatic eject and Load & scan: leave both off. They are tested rung by rung in
+      [HARDWARE-SESSIONS.md](HARDWARE-SESSIONS.md).
 - [ ] Close the app (it restores the watcher), or run
       `systemctl --user start opticfilm-eject-watch.service`.
 
@@ -90,8 +90,6 @@ eject need a real terminal or the app, owner present. Never `pkill`, never force
 | Enhance + export (tray 2) | | |
 | Eject | | |
 | Load next | | |
-| Auto-eject tray | | |
-| Load & scan | | |
 | Flagged count (tray 1 / tray 2) | | |
 
 Expected from earlier single-unit measures: about 44 s scan per opening, about 73 s per slide

@@ -4,6 +4,7 @@ import org.kde.kirigami as Kirigami
 
 Kirigami.PromptDialog {
     id: dialog
+    readonly property DialogTitleFont titleFont: DialogTitleFont { host: dialog }
     preferredWidth: Math.min(30 * Theme.gu, parent ? parent.width * 0.9 : 30 * Theme.gu)
     maximumWidth: preferredWidth
     // Keep centering independent of wrapped body and footer measurements.

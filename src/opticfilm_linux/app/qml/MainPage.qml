@@ -165,16 +165,27 @@ Kirigami.Page {
         else if (event.key === Qt.Key_L) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.loadNextHolder(); }
         else if (event.key === Qt.Key_X) { if (bridge.keyAllowed(letter, repeat, typing)) exportDialog.open(); }
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            // Enter on a focused button (Eject reached by Tab) is about that button
+            // Enter never presses a focused button other than Scan (Eject reached by Tab), nor a slider
             const active = page.Window.window ? page.Window.window.activeFocusItem : null;
-            if (active && active !== primaryButton && active.autoExclusive !== undefined && typeof active.toggle === "function")
-                return true;  // an AbstractButton (autoExclusive and toggle() are its own)
-            if (active && typeof active.increase === "function")
-                return true;  // a slider ignores Enter, which must not become a scan
+            if (active && active !== primaryButton && ((active.autoExclusive !== undefined && typeof active.toggle === "function")
+                    || typeof active.increase === "function"))
+                return page.refuseEnter(active);  // an AbstractButton (autoExclusive, toggle()) or a slider
             if (bridge.canScan) { if (bridge.keyAllowed("S", repeat, typing)) bridge.scan(); }
             else if (bridge.loadAndScanEnabled && bridge.canLoadAndScan) bridge.loadAndScan();
+            else bridge.keyAllowed("S", repeat, typing);  // nothing to start: the banner says why
         }
         else if (bridge.keyAllowed(letter, repeat, typing)) finishBoxDialog.open();
+        return true;
+    }
+
+    // Enter on a focused button or slider: say why nothing happened and give the focus back to
+    // the page, so the next Enter scans (or says why not)
+    function refuseEnter(item) {
+        const name = item.text ? "“" + item.text + "”" : qsTr("this control");
+        bridge.refuseKey(qsTr("Enter does not press %1: click it or press Space. Enter again scans.").arg(name));
+        item.focus = false;  // else the page, a focus scope, hands the focus straight back to it
+        page.forceActiveFocus();
+        enterQuiet.restart();  // the second press of a quick double press must not scan
         return true;
     }
 
@@ -268,7 +279,7 @@ Kirigami.Page {
         id: rescanDialog
         objectName: "rescanSelectionDialog"
         title: qsTr("Re-scan tray %1?").arg(inspector.singleTray)
-        subtitle: qsTr("The old scan is kept on disk, but this tray's slide settings and choices are reset and it is enhanced again.")
+        subtitle: qsTr("The old scan is kept until you approve the new one and remove the raw scans. This tray's slide settings and choices are reset and it is enhanced again. If the re-scan fails, the tray goes back to the old scan. Slide numbers and labels stay. Files already exported stay where they are; exporting again writes new files beside them.")
         onConfirmed: bridge.rescan(inspector.singleTray)
     }
     ConfirmDialog {
@@ -278,7 +289,7 @@ Kirigami.Page {
         property int tray: 0
         property string rawBytes: "0"
         title: qsTr("Release raw cleanup for tray %1?").arg(tray)
-        subtitle: qsTr("This will remove approximately %1 bytes of raw scans from tray %2. Later trays will be freed automatically after verification. Raw scans can no longer be adjusted or exported again. Choosing Yes confirms that you have opened the delivered JPEGs for this tray and checked the results and settings.").arg(rawBytes).arg(tray)
+        subtitle: qsTr("This will remove approximately %1 bytes of raw scans from tray %2. If it was scanned again, its earlier scans are removed too. Later trays will be freed automatically after verification. Raw scans can no longer be adjusted or exported again. Choosing Yes confirms that you have opened the delivered JPEGs for this tray and checked the results and settings.").arg(rawBytes).arg(tray)
         onConfirmed: {
             if (tray === bridge.heldTray && !bridge.readonly)
                 bridge.confirmFreeHeld(tray);
@@ -702,6 +713,7 @@ Kirigami.Page {
             compact: page.compact
             onBlockingGained: page.closeDrawers()
             onLoadHelp: loadHelpDialog.open()
+            onEnterRefused: button => page.refuseEnter(button)
             onConfirmScanner: confirmScannerDialog.open()
             onReviewEmptyFrames: {
                 emptyFramesDialog.tray = bridge.emptyConfirmationTray;
@@ -738,7 +750,7 @@ Kirigami.Page {
                 Layout.maximumWidth: page.trayWidth
                 Layout.fillHeight: true
             }
-            Kirigami.Separator { visible: !page.compact; Layout.fillHeight: true }
+            Kirigami.Separator { color: Theme.line; visible: !page.compact; Layout.fillHeight: true }
             SheetView {
                 id: sheet
                 Layout.fillWidth: true
@@ -751,7 +763,7 @@ Kirigami.Page {
                     trayMetaDialog.open();
                 }
             }
-            Kirigami.Separator { visible: page.expanded; Layout.fillHeight: true }
+            Kirigami.Separator { color: Theme.line; visible: page.expanded; Layout.fillHeight: true }
             Item {
                 id: inspectorDockSlot
                 objectName: "inspectorDockSlot"

@@ -5,6 +5,7 @@ import org.kde.kirigami as Kirigami
 
 Kirigami.Dialog {
     id: dialog
+    readonly property DialogTitleFont titleFont: DialogTitleFont { host: dialog }
     preferredWidth: Math.min(56 * Theme.gu, parent ? parent.width * 0.9 : 56 * Theme.gu)
     maximumWidth: preferredWidth
     // Keep centering independent of wrapped body and footer measurements.
@@ -118,8 +119,9 @@ Kirigami.Dialog {
         header: QQC2.Label {
             text: enlarged.title
             color: Theme.text
+            font.family: Theme.displayFont
             font.pixelSize: Theme.fontHeading
-            font.weight: Font.DemiBold
+            font.weight: Theme.displayWeight
             padding: Theme.spacing
         }
         footer: QQC2.DialogButtonBox {

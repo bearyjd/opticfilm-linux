@@ -481,6 +481,7 @@ Rectangle {
             }
             PillButton {
                 objectName: "metaClear"
+                flat: true
                 text: qsTr("Clear")
                 Accessible.name: qsTr("Clear the description and date")
                 Accessible.description: qsTr("Leaves them blank here instead of inheriting")
@@ -495,6 +496,7 @@ Rectangle {
             }
             PillButton {
                 objectName: "metaReset"
+                flat: true
                 text: qsTr("Reset to inherited")
                 Accessible.name: qsTr("Reset the description and date to inherited")
                 visible: strip.scope !== "batch"

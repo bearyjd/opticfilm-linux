@@ -23,7 +23,6 @@ from opticfilm_linux.app.prefs import (
     Prefs,
     export_defaults,
     forget_batch,
-    layout_defaults,
     read_theme,
     recent_batches,
     remember_batch,
@@ -367,22 +366,12 @@ class Bridge(WorkflowBridge):
         bool, changed, lambda s, _: bool(s.free_space and s.free_space.freed is not None)
     )
     freeSpaceText = _p(str, changed, lambda s, _: _free_text(s))  # noqa: N815
-    lastExportFolder = _p(  # noqa: N815
-        str, changed, lambda _s, b: export_defaults(b._prefs).folder
-    )
     lastExportFormat = _p(  # noqa: N815
         str, changed, lambda _s, b: export_defaults(b._prefs).format
     )
     lastExportJpegSize = _p(  # noqa: N815
         str, changed, lambda _s, b: export_defaults(b._prefs).jpeg_size
     )
-    lastCollection = _p(str, changed, lambda _s, b: layout_defaults(b._prefs).collection)  # noqa: N815
-    lastAlbum = _p(str, changed, lambda _s, b: layout_defaults(b._prefs).album)  # noqa: N815
-    lastSection = _p(str, changed, lambda _s, b: layout_defaults(b._prefs).section)  # noqa: N815
-    lastSectionSize = _p(  # noqa: N815
-        int, changed, lambda _s, b: layout_defaults(b._prefs).section_size
-    )
-    nextBox = _p(int, changed, lambda _s, b: layout_defaults(b._prefs).next_box)  # noqa: N815
     recentBatches = _p(  # noqa: N815
         "QVariantList",
         changed,
@@ -660,6 +649,12 @@ class Bridge(WorkflowBridge):
             self._controller.clear_key_refusal()
         return verdict.allowed
 
+    @Slot(str)
+    def refuseKey(self, reason: str) -> None:  # noqa: N802
+        """A key the window itself refused (Enter on a focused button): shown like a key refusal."""
+        self._controller.show_key_refusal(reason)
+        self._key_banner_timer.start()
+
     @Slot()
     def dismissBanner(self) -> None:  # noqa: N802
         self._controller.dismiss_banner()
@@ -701,4 +696,11 @@ def _free_text(state: AppState) -> str:
     names = ", ".join(f"tray {n} ({bytes_text(b)})" for n, b in view.trays)
     if not view.trays:
         return "There are no fully exported trays with raw scans to remove."
-    return f"This removes the raw scans of {names}: {bytes_text(view.total_bytes)} in all."
+    text = f"This removes the raw scans of {names}: {bytes_text(view.total_bytes)} in all."
+    if view.rescanned:
+        again = ", ".join(map(str, view.rescanned))
+        text += (
+            f" Scanned again: tray {again}. The earlier scans are removed too, so check the new "
+            "pictures first."
+        )
+    return text
