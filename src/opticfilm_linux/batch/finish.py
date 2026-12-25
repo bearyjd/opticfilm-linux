@@ -20,6 +20,8 @@ from opticfilm_linux.batch.metadata import without_meta
 from opticfilm_linux.batch.model import BatchManifest, SlideStatus, TrayRecord, TrayStage
 from opticfilm_linux.batch.rescan import needs_approval
 from opticfilm_linux.batch.store import BatchError, BatchStore
+from opticfilm_linux.model import ALL_POSITIONS
+from opticfilm_linux.sweepstore import SweepFormatError, sweep_positions
 
 FINISHED = "This collection is finished; start a new one to scan more."
 NOT_WORK_AREA = (
@@ -60,6 +62,9 @@ class Shown:
     rescanned: tuple[tuple[int, int], ...] = ()  # (tray, sweep version) the go approves
     unlooked: tuple[tuple[int, int], ...] = ()  # (tray, slide) accepted by the app alone
     trays: tuple[int, ...] = ()  # trays whose working scans the go removes
+    # (tray, slide) skipped by a re-scan, never exported, whose only picture is in an earlier
+    # sweep the go removes: named, never lost unsaid (re-review of #183)
+    only_earlier: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -176,7 +181,43 @@ def shown(store: BatchStore) -> Shown:
             dataclasses.replace(t, raw_removed=False) for t in manifest.trays if t.number in trays
         ),
     )
-    return Shown(rejected_slides(with_sweeps), rescanned(manifest), unlooked(with_sweeps), trays)
+    return Shown(
+        rejected_slides(with_sweeps),
+        rescanned(manifest),
+        unlooked(with_sweeps),
+        trays,
+        only_in_earlier_scans(store, with_sweeps),
+    )
+
+
+def only_in_earlier_scans(
+    store: BatchStore, manifest: BatchManifest
+) -> tuple[tuple[int, int], ...]:
+    """(tray, slide) of each slide the current sweep skipped, with no export, whose opening an
+    earlier sweep on disk did scan: its only picture goes with that sweep. An earlier sweep whose
+    metadata cannot be read counts as having scanned every opening. Reads the sweep folders."""
+    found = []
+    for tray in manifest.trays:
+        bare = [
+            s.position for s in tray.slides if s.status is SlideStatus.SKIPPED and not s.exports
+        ]
+        if bare:
+            scanned = _earlier_openings(store, tray)
+            found.extend((tray.number, p) for p in bare if p in scanned)
+    return tuple(found)
+
+
+def _earlier_openings(store: BatchStore, tray: TrayRecord) -> set[int]:
+    openings: set[int] = set()
+    for path in store.tray_dir(tray.number).glob("sweep-*"):
+        version = path.name.removeprefix("sweep-")
+        if not version.isdigit() or int(version) >= tray.sweep_version:
+            continue
+        try:
+            openings.update(sweep_positions(path))
+        except (OSError, SweepFormatError):
+            openings.update(ALL_POSITIONS)
+    return openings
 
 
 def sweeps_left(store: BatchStore) -> bool:
@@ -259,6 +300,7 @@ def _for_trays(seen: Shown, numbers: set[int]) -> Shown:
         tuple(p for p in seen.rescanned if p[0] in numbers),
         tuple(p for p in seen.unlooked if p[0] in numbers),
         tuple(n for n in seen.trays if n in numbers),
+        tuple(p for p in seen.only_earlier if p[0] in numbers),
     )
 
 

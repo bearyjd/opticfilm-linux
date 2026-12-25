@@ -63,7 +63,19 @@ def finish_text(state: AppState) -> str:
         REMAINING + _unlooked_note(view.unlooked) if view.remaining else _ready_text(view.unlooked)
     )
     note = CHANGED if view.changed else ""
-    return note + lead + _rejected_text(view.rejected) + _rescanned_text(view.rescanned)
+    lists = _rejected_text(view.rejected) + _only_earlier_text(view.only_earlier)
+    return note + lead + lists + _rescanned_text(view.rescanned)
+
+
+def _only_earlier_text(only_earlier: tuple[tuple[int, int], ...]) -> str:
+    """Skipped by a re-scan and never exported: the earlier scan the go removes is all there is."""
+    if not only_earlier:
+        return ""
+    return (
+        "\n\nNot scanned again and never exported, so the picture is only in the earlier scan, "
+        f"which finishing removes ({_by_tray(only_earlier)}). Re-scan that opening first to keep "
+        "it."
+    )
 
 
 def _unlooked_note(unlooked: tuple[tuple[int, int], ...]) -> str:

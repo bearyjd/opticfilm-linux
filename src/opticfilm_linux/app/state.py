@@ -121,6 +121,7 @@ class FinishView:
     checking: bool = False  # the check is still running: nothing to approve yet
     changed: bool = False  # the go found something different from what was shown
     shown_at: float = 0.0  # monotonic time this check was shown; a go sooner is not a read
+    only_earlier: tuple[tuple[int, int], ...] = ()  # (tray, slide) only an earlier scan holds
 
 
 LoadPhase = Literal["idle", "jogging", "await_reinsert", "loading", "done", "failed"]

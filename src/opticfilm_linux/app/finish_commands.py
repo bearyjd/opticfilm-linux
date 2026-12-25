@@ -158,8 +158,9 @@ def _with_shown(view: FinishView, seen: finish.Shown) -> FinishView:
         rescanned=seen.rescanned,
         unlooked=seen.unlooked,
         trays=seen.trays,
+        only_earlier=seen.only_earlier,
     )
 
 
 def _shown_of(view: FinishView) -> finish.Shown:
-    return finish.Shown(view.rejected, view.rescanned, view.unlooked, view.trays)
+    return finish.Shown(view.rejected, view.rescanned, view.unlooked, view.trays, view.only_earlier)
