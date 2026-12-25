@@ -213,7 +213,14 @@ def test_mark_empty_is_disabled_for_a_skipped_slide(window, tmp_path, monkeypatc
     bridge, root, _warnings = window(skip_empty=True)
     _scan(bridge, tmp_path)
     _wait(bridge, lambda: bridge.selectedTray == 1 and bridge.slides.rowCount() == 4)
-    bridge.selectSlide(1, 1, 0)
+
+    # All four slides are listed just before the tray leaves "enhancing", and a click on a slide
+    # of a busy tray is ignored: ask again until the tray takes it.
+    def selected():
+        bridge.selectSlide(1, 1, 0)
+        return bridge.focusedSlide.get("position") == 1
+
+    _wait(bridge, selected)
     _wait(bridge, lambda: _item(root, "markEmpty_1") is not None)
     button = _item(root, "markEmpty_1")
     _wait(bridge, lambda: button.property("enabled") is True)
