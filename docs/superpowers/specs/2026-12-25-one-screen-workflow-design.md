@@ -1,6 +1,6 @@
 # One screen, two lanes: the scanning workflow (design)
 
-Status: proposal for the owner. Date: 2026-12-25. Nothing here is built. It builds on
+Status: approved by the owner on 2026-12-25. Nothing here is built. It builds on
 [few-click scanning](2026-11-28-few-click-scanning-design.md) and does not repeat its safety rules,
 which all stay.
 
@@ -163,8 +163,9 @@ Measured from the same logs over at least eight swaps, with no troubleshooting i
 - no scan ever waits for an export;
 - no label lands on a holder other than the one on screen when typing began.
 
-## Questions for the owner
+## Owner's decisions (2026-12-25)
 
-1. **Automatic eject once it has passed its checks: on by default?** *Recommendation: yes. It
-   removes a press and the holder is waiting when you look up.*
-2. **Sound when a holder finishes: on by default?** *Recommendation: yes, one short sound.*
+1. **The one-screen layout: yes.**
+2. **Automatic eject on by default: yes, once it has passed its checks.** Until H5, H7 and H8 of the
+   hardware ladder have each passed twice, the default stays off.
+3. **A short sound when a holder finishes: yes, on by default**, with one switch to turn it off.
