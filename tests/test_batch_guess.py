@@ -32,12 +32,12 @@ def has_note(result: BatchGuess, *needles: str) -> bool:
     ("text", "year", "month"),
     [
         ("Maine trip 1974", 1974, None),
-        ("Christmas 1983 - Dec", 1983, 12),
+        ("Christmas, Dec 1983", 1983, 12),
         ("Dec 1983", 1983, 12),
         ("December 1983", 1983, 12),
         ("Dec. 1983", 1983, 12),
         ("Sept 1979, Cape Cod", 1979, 9),
-        ("1979 September", 1979, 9),
+        ("Harbor in July, 1979", 1979, 7),  # a comma between month and year is fine
         ("wedding, 6/1979", 1979, 6),
         ("wedding 06/1979", 1979, 6),
         ("slides 1979-06", 1979, 6),
@@ -97,11 +97,16 @@ def test_winter_offers_dec_jan_feb_of_the_same_year_and_flags_the_ambiguity():
     assert has_note(result, "Winter spans two calendar years")
 
 
-def test_a_named_month_beats_a_season():
+@pytest.mark.parametrize("text", ["1979 September", "Christmas 1983 - Dec", "1975, July"])
+def test_a_month_after_the_year_is_a_word_not_the_month(text):
+    result = guess(text)
+    assert result.date is not None and result.date.month is None
+
+
+def test_a_month_away_from_the_year_does_not_beat_the_season_before_it():
     result = guess("summer 1975, July")
-    assert result.date == E(1975, 7)
-    assert result.alternatives == ()
-    assert result.notes == ()
+    assert result.date == E(1975)
+    assert result.alternatives == months(1975, 6, 7, 8)
 
 
 def test_a_season_without_a_year_gives_no_date_and_says_so():
@@ -147,14 +152,11 @@ def test_several_months_in_one_year_give_the_year_and_the_months():
     [
         ("1974-1976", 1975, (1974, 1975, 1976)),
         ("1974 - 1976 trips", 1975, (1974, 1975, 1976)),
-        ("1974 to 1976", 1975, (1974, 1975, 1976)),
         ("1974-1975", 1974, (1974, 1975)),
-        ("between 1974 and 1976", 1975, (1974, 1975, 1976)),
         ("1974-76", 1975, (1974, 1975, 1976)),
         ("'74-'76", 1975, (1974, 1975, 1976)),
         ("'74-76", 1975, (1974, 1975, 1976)),
-        ("1974 or 1975", 1974, (1974, 1975)),
-        ("1976 or 1974", 1974, (1974, 1976)),
+        ("1972/1973", 1972, (1972, 1973)),
         ("1970-1980", 1975, tuple(range(1970, 1981))),
     ],
 )
@@ -226,10 +228,27 @@ def test_a_range_that_ends_before_it_starts_is_not_swapped(text):
     assert result.date is None or result.date.year == int(text[:4])
 
 
-def test_a_reversed_year_pair_is_a_conflict_not_a_range():
+def test_a_reversed_year_pair_is_two_years_not_a_range():
     result = guess("1976-1974")
-    assert result.date is None
+    assert result.date == E(1976)  # the first year said
     assert result.alternatives == years(1974, 1976)
+
+
+@pytest.mark.parametrize(
+    ("text", "first", "offered"),
+    [
+        ("1974 to 1976", 1974, (1974, 1976)),
+        ("between 1974 and 1976", 1974, (1974, 1976)),
+        ("1974 or 1975", 1974, (1974, 1975)),
+        ("1976 or 1974", 1976, (1974, 1976)),
+        ("maybe 1972 or 1973, harbor", 1972, (1972, 1973)),
+    ],
+)
+def test_two_years_not_joined_by_a_dash_or_slash_take_the_first(text, first, offered):
+    result = guess(text)
+    assert result.date == E(first)
+    assert result.alternatives == years(*offered)
+    assert has_note(result, "more than one year", "first")
 
 
 @pytest.mark.parametrize("text", ["1974-13", "1974-20", "1980-79", "1999-00"])
@@ -274,24 +293,28 @@ def test_a_specific_year_beats_a_decade_word():
 
 
 @pytest.mark.parametrize(
-    ("text", "offered"),
+    ("text", "date", "offered"),
     [
-        ("1974 and 1983", (1974, 1983)),
-        ("1983, 1974 and 1990", (1974, 1983, 1990)),
-        ("Dec 1983 - Jan 1984 and 1990", (1983, 1984, 1990)),
-        ("1974-1976 and 1983", (1974, 1976, 1983)),
+        ("1974 and 1983", E(1974), years(1974, 1983)),
+        ("1983, 1974 and 1990", E(1983), years(1974, 1983, 1990)),
+        (
+            "Dec 1983 - Jan 1984 and 1990",
+            E(1983),
+            (E(1983, 12), E(1984, 1), *years(1983, 1984, 1990)),
+        ),
+        ("1974-1976 and 1983", E(1975), years(1974, 1975, 1976, 1983)),
     ],
 )
-def test_unrelated_years_are_a_conflict_with_the_years_as_choices(text, offered):
+def test_unrelated_years_take_the_first_date_said_and_offer_the_years(text, date, offered):
     result = guess(text)
-    assert result.date is None
-    assert result.alternatives == years(*offered)
+    assert result.date == date
+    assert result.alternatives == offered
     assert has_note(result, "more than one year")
 
 
 def test_a_conflict_offers_at_most_five_years():
     result = guess("1950 1951 1952 1953 1954 1955 1956")
-    assert result.date is None
+    assert result.date == E(1950)
     assert result.alternatives == years(1950, 1951, 1952, 1953, 1954)
     assert has_note(result, "only the first 5")
 
@@ -466,11 +489,28 @@ def test_a_year_glued_to_other_characters_or_in_a_phone_number_is_not_a_year(tex
     assert (result.date, result.alternatives) == (None, ())
 
 
-def test_a_house_number_style_year_is_kept_with_a_note():
-    result = guess("123 Main St 1985 Lane")
+@pytest.mark.parametrize(
+    "text", ["123 Main St 1985 Lane", "Lake house 1985", "Hotel 1985", "Tray 3, 1985", "Box 1985"]
+)
+def test_one_year_is_the_year_whatever_word_is_beside_it(text):
+    result = guess(text)
     assert result.date == E(1985)
-    assert has_note(result, "a number in the text was read as a year")
-    assert not has_note(guess("Maine trip 1985"), "a number in the text")
+    assert result.alternatives == ()
+    assert result.notes == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "first"),
+    [
+        ("House at 1950 Main Street, 1972", 1950),
+        ("Hotel 2000, 1972", 2000),
+        ("Beach house 1972, developed 1973", 1972),
+        ("Ann (b. 1950) and Bob, 1972", 1950),
+    ],
+)
+def test_a_number_that_looks_like_a_year_is_a_year_and_the_first_one_wins(text, first):
+    """No house-number or hotel rules: the date shows beside the folder name to be fixed."""
+    assert guess(text).date == E(first)
 
 
 @pytest.mark.parametrize(
@@ -540,24 +580,24 @@ def test_a_day_range_that_is_not_real_falls_back_to_the_year():
 
 
 @pytest.mark.parametrize(
-    ("text", "default", "span"),
+    ("text", "span"),
     [
-        ("Dec 1999 - Feb 2000", (2000, 1), ((1999, 12), (2000, 1), (2000, 2))),
-        ("December 1999 to February 2000", (2000, 1), ((1999, 12), (2000, 1), (2000, 2))),
-        ("Nov 1999 - Feb 2000", (1999, 12), ((1999, 11), (1999, 12), (2000, 1), (2000, 2))),
-        ("Dec 1999 - Jan 2000", (1999, 12), ((1999, 12), (2000, 1))),
+        ("Dec 1999 - Feb 2000", ((1999, 12), (2000, 1), (2000, 2))),
+        ("Nov 1999 - Feb 2000", ((1999, 11), (1999, 12), (2000, 1), (2000, 2))),
+        ("Dec 1999 - Jan 2000", ((1999, 12), (2000, 1))),
     ],
 )
-def test_a_month_range_across_years_defaults_to_the_middle_month(text, default, span):
+def test_a_month_range_across_years_is_a_range_of_years_offering_the_months(text, span):
+    """Two years joined by a dash: the year range's date (1999), as the folder's 99-00 says."""
     result = guess(text)
-    assert result.date == E(*default)
+    assert result.date == E(1999)
     assert result.alternatives == tuple(E(*p) for p in span)
-    assert has_note(result, "range of months", "chosen")
+    assert has_note(result, "range of months")
 
 
 def test_a_month_range_across_years_is_capped_at_15_months():
     ok = guess("Jan 1999 - Mar 2000")  # exactly 15 months
-    assert ok.date == E(1999, 8)
+    assert ok.date == E(1999)
     assert len(ok.alternatives) == 15
     wide = guess("Jan 1999 - Apr 2000")  # 16 months: the year-range handling
     assert wide.date == E(1999)
@@ -565,20 +605,33 @@ def test_a_month_range_across_years_is_capped_at_15_months():
     assert not any(a.month for a in wide.alternatives)
 
 
-@pytest.mark.parametrize("text", ["'74 to '76", "'74 through '76", "'74 - '76", "’74 to ’76"])
-def test_a_short_year_range_with_words_is_a_year_range(text):
+def test_months_across_years_joined_by_a_word_take_the_first():
+    result = guess("December 1999 to February 2000")
+    assert result.date == E(1999, 12)
+    assert result.alternatives == years(1999, 2000)
+
+
+@pytest.mark.parametrize("text", ["'74-'76", "'74 - '76", "’74–’76"])
+def test_a_short_year_range_with_a_dash_is_a_year_range(text):
     result = guess(text)
     assert result.date == E(1975)
     assert result.alternatives == years(1974, 1975, 1976)
     assert has_note(result, "chosen")
 
 
-@pytest.mark.parametrize("text", ["'76 to '74", "'76-'74"])
-def test_a_reversed_short_year_range_is_a_conflict_like_the_four_digit_form(text):
+@pytest.mark.parametrize("text", ["'74 to '76", "'74 through '76", "’74 to ’76"])
+def test_short_years_joined_by_a_word_take_the_first(text):
     result = guess(text)
-    assert result.date is None
+    assert result.date == E(1974)
+    assert result.alternatives == years(1974, 1976)
+
+
+def test_a_reversed_short_year_range_is_two_years_like_the_four_digit_form():
+    result = guess("'76-'74")
+    assert result.date == E(1976)
     assert result.alternatives == years(1974, 1976)
     assert has_note(result, "ends before it starts")
+    assert guess("'76 to '74").date == E(1976)
 
 
 def test_a_capital_c_initial_is_not_taken_as_circa():
@@ -639,7 +692,7 @@ def test_an_impossible_day_range_says_so_and_keeps_the_year(text):
     assert has_note(result, "day range", "not valid")
 
 
-@pytest.mark.parametrize("text", ["'99 to '03", "'99 - '01", "'99-'03"])
+@pytest.mark.parametrize("text", ["'99 - '01", "'99-'03"])
 def test_a_short_range_across_the_century_is_a_year_range(text):
     result = guess(text)
     first, last = 1999, 2000 + int(text[-2:])
@@ -649,7 +702,7 @@ def test_a_short_range_across_the_century_is_a_year_range(text):
 
 
 def test_a_short_range_across_the_century_keeps_the_width_cap():
-    result = guess("'99 to '20")  # 22 years
+    result = guess("'99-'20")  # 22 years
     assert result.date is None
     assert has_note(result, "too wide")
 
@@ -659,3 +712,43 @@ def test_a_short_range_with_both_ends_ambiguous_is_still_ambiguous(text):
     result = guess(text)
     assert result.date is None
     assert has_note(result, "ambiguous")
+
+
+@pytest.mark.parametrize(
+    ("text", "date"),
+    [
+        ("July 1972", E(1972, 7)),
+        ("July, 1972", E(1972, 7)),
+        ("Harbor in July, 1972", E(1972, 7)),
+        ("Summer, 1974, Lake Como", E(1974)),
+        ("Lake Como in summer, 1974", E(1974)),
+    ],
+)
+def test_a_month_or_season_counts_directly_before_the_year_with_or_without_a_comma(text, date):
+    assert guess(text).date == date
+
+
+@pytest.mark.parametrize(
+    ("text", "month"),
+    [("Aunt May, 1972", 5), ("Rome, May, 1972", 5), ("Trip in April, 1974", 4)],
+)
+def test_a_month_that_may_be_a_name_before_a_comma_saves_the_year_only(text, month):
+    result = guess(text)
+    year = int(text[-4:])
+    assert result.date == E(year)
+    assert E(year, month) in result.alternatives
+    assert has_note(result, "may be a name")
+
+
+@pytest.mark.parametrize(
+    ("text", "offered"),
+    [
+        ("June and July 1974, Rome", (6, 7)),
+        ("Oct/Nov 1974 harbor", (10, 11)),
+        ("April, May and Bob 1974", ()),  # no month directly before the year at all
+    ],
+)
+def test_another_month_word_about_saves_the_year_only(text, offered):
+    result = guess(text)
+    assert result.date == E(1974)
+    assert result.alternatives == months(1974, *offered)
