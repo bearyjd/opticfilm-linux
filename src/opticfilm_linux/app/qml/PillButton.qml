@@ -9,8 +9,9 @@ QQC2.Button {
     implicitWidth: Math.max(5.5 * Theme.gu, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Theme.controlHeight
     horizontalPadding: Theme.spacingLarge
+    font.family: Theme.displayFont
     font.pixelSize: Theme.fontBody
-    font.weight: Font.DemiBold
+    font.weight: Theme.displayWeight
 
     Keys.onReturnPressed: if (enabled) click()
     Keys.onEnterPressed: if (enabled) click()

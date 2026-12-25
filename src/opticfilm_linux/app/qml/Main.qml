@@ -147,6 +147,7 @@ Kirigami.ApplicationWindow {
 
     Kirigami.PromptDialog {
         id: waitDialog
+        readonly property DialogTitleFont titleFont: DialogTitleFont { host: waitDialog }
         objectName: "waitDialog"
 
         title: qsTr("A scan is running")

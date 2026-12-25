@@ -22,12 +22,28 @@ QtObject {
     readonly property color dangerText: dark ? "#430f1a" : "#ffffff"
     readonly property color track: dark ? "#43384e" : "#e8dcc9"
 
+    // The app icon's two bars. For decoration only: too light to carry text or a state.
+    readonly property color sunsetPink: "#ff3d6e"
+    readonly property color sunsetOrange: "#ffa03c"
+    readonly property url appIcon: Qt.resolvedUrl("../icons/io.github.bearyjd.OpticFilmLinux.svg")
+
+    // Titles, headings and pill buttons only; everything the owner reads or types keeps the system font.
+    // Qt draws letters the face lacks in a system font; if the file cannot load, all of it falls back.
+    readonly property FontLoader displayFontLoader: FontLoader {
+        source: Qt.resolvedUrl("../fonts/Righteous-Regular.ttf")
+    }
+    readonly property bool displayFontReady: displayFontLoader.status === FontLoader.Ready
+    readonly property string displayFont: displayFontReady ? displayFontLoader.font.family : Qt.application.font.family
+    // The face has one weight: asking for more would smear it into a fake bold.
+    readonly property int displayWeight: displayFontReady ? Font.Normal : Font.DemiBold
+
     readonly property FontMetrics applicationFontMetrics: FontMetrics {
         id: fontMetrics
         font: Qt.application.font
     }
     readonly property int gu: Math.max(1, Kirigami.Units.gridUnit || 0, fontMetrics.height || 0)
     readonly property int cardRadius: Math.round(gu * 0.8)
+    readonly property int controlRadius: Math.round(gu * 0.5)
     readonly property int spacingSmall: Math.round(gu * 0.45)
     readonly property int spacing: Math.round(gu * 0.9)
     readonly property int spacingLarge: Math.round(gu * 1.33)
