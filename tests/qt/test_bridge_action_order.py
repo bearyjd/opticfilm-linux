@@ -43,6 +43,8 @@ from opticfilm_linux.app.qt.bridge import Bridge  # noqa: E402
         ),
         ("requestFreeSpace", (), "request_free_space"),
         ("confirmFreeSpace", (), "confirm_free_space"),
+        ("requestFinishCollection", (), "request_finish_collection"),
+        ("confirmFinishCollection", (), "confirm_finish_collection"),
         ("confirmFreeHeld", (1,), "confirm_free_held"),
         ("startExport", ("/tmp/out", "jpeg"), "export"),
         ("reexportAllAccepted", (), "reexport_all_accepted"),

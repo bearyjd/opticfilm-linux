@@ -68,6 +68,13 @@ def _load_meta(directory: Path) -> _Meta:
         raise SweepFormatError(f"cannot read {META_FILE} in {directory}: {exc}") from exc
 
 
+def sweep_positions(directory: Path) -> tuple[int, ...]:
+    """The openings a stored sweep scanned, read from its metadata only."""
+    if not directory.is_dir():
+        raise SweepFormatError(f"sweep directory not found: {directory}")
+    return _load_meta(directory).positions
+
+
 def sweep_dpi(directory: Path) -> int:
     """The resolution of a stored sweep, read from its metadata only."""
     if not directory.is_dir():

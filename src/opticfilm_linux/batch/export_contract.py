@@ -149,10 +149,37 @@ def _approval_ready(tray: TrayRecord) -> bool:
     )
 
 
+def _rejected(slide: SlideRecord) -> bool:
+    """The owner turned it down: pending, but decided (R in the review)."""
+    return slide.status is SlideStatus.PENDING and slide.owner_decided
+
+
+def _delivers(tray: TrayRecord, slide: SlideRecord) -> bool:
+    """Whether ``slide`` is one of ``_delivering(tray)``."""
+    return slide.status not in NO_DELIVERY and not (tray.finished and _rejected(slide))
+
+
+def _delivering(tray: TrayRecord) -> list[SlideRecord]:
+    """The slides whose verified export freeing the raw scans needs.
+
+    A slide the owner rejected never gets an export; it only stops counting once the owner has
+    finished the collection, which is the approval to remove its working scans too."""
+    return [
+        s
+        for s in tray.slides
+        if s.status not in NO_DELIVERY and not (tray.finished and _rejected(s))
+    ]
+
+
+def _complete_stage(tray: TrayRecord) -> bool:
+    """Exported, or, once finished, in review only because of slides the owner rejected."""
+    return tray.stage is TrayStage.EXPORTED or (tray.finished and tray.stage is TrayStage.REVIEW)
+
+
 def _still_freeable(tray: TrayRecord) -> bool:
-    real = [s for s in tray.slides if s.status not in NO_DELIVERY]
+    real = _delivering(tray)
     return (
-        tray.stage is TrayStage.EXPORTED
+        _complete_stage(tray)
         and not tray.raw_removed
         and not _stale(tray)
         and all(is_empty_confirmed(tray, s) for s in tray.slides if s.status is SlideStatus.BLANK)

@@ -1,10 +1,12 @@
 """Shared helpers for the controller tests: build a controller on the fake scanner and wait."""
 
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from opticfilm_linux.app.controller import Controller
+from opticfilm_linux.batch import enhance
 from opticfilm_linux.scanner.base import ScannerStatus
 from opticfilm_linux.scanner.fake import FakeScanner
 
@@ -18,6 +20,20 @@ def make_controller(
     **settings,
 ) -> Controller:
     return Controller(lambda _dpi: FakeScanner(sweep_dir, statuses, before_scan), **settings)
+
+
+def gate_enhancement(monkeypatch) -> threading.Event:
+    """Hold each tray in ENHANCING, its slides done, while the returned event is cleared."""
+    release = threading.Event()
+    release.set()
+    finish = enhance._drop_stray_masters
+
+    def held(*args, **kwargs):
+        assert release.wait(TIMEOUT)
+        return finish(*args, **kwargs)
+
+    monkeypatch.setattr(enhance, "_drop_stray_masters", held)
+    return release
 
 
 def wait_until(controller: Controller, condition: Callable[[], bool], timeout=TIMEOUT) -> None:
