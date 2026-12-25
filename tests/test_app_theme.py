@@ -6,8 +6,8 @@ import pytest
 @pytest.mark.parametrize(
     ("name", "window", "surface", "text", "accent"),
     [
-        ("dark", "#171b24", "#232a38", "#f1f5fc", "#83b4ff"),
-        ("light", "#f1f4f9", "#ffffff", "#172133", "#255caa"),
+        ("dark", "#17141c", "#231e2b", "#fbf3e6", "#ffb04a"),
+        ("light", "#f8f3ea", "#fffdf9", "#26122f", "#7a1f6b"),
     ],
 )
 def test_palette_supplies_native_control_and_surface_colors(name, window, surface, text, accent):
@@ -24,7 +24,7 @@ def test_palette_supplies_native_control_and_surface_colors(name, window, surfac
     assert len(colors) == 21
 
 
-@pytest.mark.parametrize(("name", "muted"), [("dark", "#abb8ce"), ("light", "#53637b")])
+@pytest.mark.parametrize(("name", "muted"), [("dark", "#c0b2c4"), ("light", "#66546b")])
 def test_disabled_text_is_muted_without_changing_surfaces(name, muted):
     from opticfilm_linux.app.theme import palette_colors
 

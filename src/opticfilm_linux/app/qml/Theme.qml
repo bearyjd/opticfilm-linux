@@ -7,20 +7,20 @@ import org.kde.kirigami as Kirigami
 QtObject {
     property bool dark: true
 
-    readonly property color window: dark ? "#171b24" : "#f1f4f9"
-    readonly property color card: dark ? "#232a38" : "#ffffff"
-    readonly property color text: dark ? "#f1f5fc" : "#172133"
-    readonly property color muted: dark ? "#abb8ce" : "#53637b"
-    readonly property color accent: dark ? "#83b4ff" : "#255caa"
-    readonly property color pressedAccent: dark ? "#a4c8ff" : "#194780"
-    readonly property color accentText: dark ? "#102039" : "#ffffff"
-    readonly property color line: dark ? "#4b5d78" : "#acbbcf"
-    readonly property color warn: dark ? "#f2c14e" : "#8a5a00"
-    readonly property color error: dark ? "#ff9a9a" : "#a8201a"
+    readonly property color window: dark ? "#17141c" : "#f8f3ea"
+    readonly property color card: dark ? "#231e2b" : "#fffdf9"
+    readonly property color text: dark ? "#fbf3e6" : "#26122f"
+    readonly property color muted: dark ? "#c0b2c4" : "#66546b"
+    readonly property color accent: dark ? "#ffb04a" : "#7a1f6b"
+    readonly property color pressedAccent: dark ? "#ffc985" : "#5a1450"
+    readonly property color accentText: dark ? "#2a1005" : "#ffffff"
+    readonly property color line: dark ? "#66566f" : "#bfae9f"
+    readonly property color warn: dark ? "#ffe37a" : "#855000"
+    readonly property color error: dark ? "#ff95a3" : "#ad1f1f"
     readonly property color danger: error
-    readonly property color pressedDanger: dark ? "#ffb6b6" : "#861914"
-    readonly property color dangerText: dark ? "#43130f" : "#ffffff"
-    readonly property color track: dark ? "#39465b" : "#dce4ef"
+    readonly property color pressedDanger: dark ? "#ffb5bf" : "#861616"
+    readonly property color dangerText: dark ? "#430f1a" : "#ffffff"
+    readonly property color track: dark ? "#43384e" : "#e8dcc9"
 
     readonly property FontMetrics applicationFontMetrics: FontMetrics {
         id: fontMetrics
