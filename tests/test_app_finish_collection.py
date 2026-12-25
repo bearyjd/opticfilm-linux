@@ -276,15 +276,16 @@ def test_the_go_approves_only_the_rescans_shown(opened, monkeypatch):
     )
 
 
-def test_slides_nobody_looked_at_are_counted_in_the_check(opened):
+def test_slides_nobody_looked_at_are_named_in_the_check(opened):
     c, _, _ = opened
     store = c._session.store
     tray = store.snapshot().trays[0]
     slides = tuple(
-        dataclasses.replace(s, owner_decided=False) if s.position == 1 else s for s in tray.slides
+        dataclasses.replace(s, status=finish.SlideStatus.ACCEPTED, owner_decided=False)
+        for s in tray.slides
     )
     store.update_tray(1, slides=slides)
-    assert _check(c).unlooked == ((1, 1),)
+    assert _check(c).unlooked == ((1, 1), (1, 2))  # tray 1, slides 1 and 2
 
 
 def test_scans_left_by_a_cut_off_removal_are_offered_after_a_restart(

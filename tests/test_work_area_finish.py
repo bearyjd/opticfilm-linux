@@ -466,11 +466,22 @@ def test_at_the_go_exports_with_other_settings_are_still_refused(collection):
     assert "settings" in " ".join(result.kept) and store.sweep_dir(1, 1).exists()
 
 
-def test_slides_accepted_only_by_the_app_are_counted_by_tray(collection):
+def test_slides_accepted_only_by_the_app_are_named_by_tray_and_slide(collection):
+    """Owner, 2026-12-25: warn but allow; the dialog names them by holder and slide."""
     store, _ = collection
-    _set_slide(store, 1, owner_decided=False)
-    assert finish.unlooked(store.snapshot()) == ((1, 1),)
-    assert finish.shown(store).unlooked == ((1, 1),)
+    _set_slide(store, 2, status=ACCEPTED, owner_decided=False)  # accepted by the app alone
+    assert finish.unlooked(store.snapshot()) == ((1, 2),)  # tray 1, slide 2
+    assert finish.shown(store).unlooked == ((1, 2),)
+
+
+def test_slides_nobody_looked_at_never_stop_finishing(collection):
+    store, _ = collection
+    for slide in store.snapshot().trays[0].slides:
+        if slide.status is ACCEPTED:
+            _set_slide(store, slide.position, owner_decided=False)
+    assert finish.shown(store).unlooked
+    result = finish.finish_collection(store, expected=finish.shown(store))
+    assert result.freed > 0 and not store.sweep_dir(1, 1).exists()
 
 
 def test_the_go_refuses_when_what_was_shown_has_changed(collection):

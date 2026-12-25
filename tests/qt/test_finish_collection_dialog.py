@@ -151,6 +151,16 @@ def test_slides_nobody_looked_at_are_named_and_never_called_decided(rig):
     store.update_tray(1, slides=slides)
     _open_dialog(rig)
     rig.wait(lambda: rig.bridge.finishReady)
-    text = _find(rig, "finishCollectionText").property("text")
-    assert "nobody has looked at 1 of the slides the app accepted (tray 1: 1)" in text
+    label = _find(rig, "finishCollectionText")
+    text = label.property("text")
+    # owner, 2026-12-25: warn but allow, by holder and slide, above the delete button
+    assert "nobody has looked at 1 of the slides the app accepted (tray 1: slide 1)" in text
     assert "Every slide is decided" not in text
+    confirm = _find(rig, "finishCollectionConfirm")
+    assert confirm.property("visible") is True and confirm.property("enabled") is True
+    assert (
+        label.mapToScene(label.boundingRect().bottomLeft()).y()
+        <= confirm.mapToScene(confirm.boundingRect().topLeft()).y()
+    )
+    QMetaObject.invokeMethod(confirm, "click")
+    rig.wait(lambda: rig.bridge.finishDone)

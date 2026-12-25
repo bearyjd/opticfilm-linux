@@ -33,14 +33,19 @@ REMAINING = (
 CHANGED = "Something changed since the last check, so nothing was removed. Read this again.\n\n"
 
 
+def _by_tray(slides: tuple[tuple[int, int], ...]) -> str:
+    """(tray, slide) pairs said by tray: "tray 1: slide 1, 3; tray 2: slide 4"."""
+    trays: dict[int, list[str]] = {}
+    for number, position in slides:
+        trays.setdefault(number, []).append(str(position))
+    return "; ".join(f"tray {n}: slide {', '.join(p)}" for n, p in trays.items())
+
+
 def _rejected_text(rejected: tuple[tuple[int, int], ...]) -> str:
     """Each slide counted as rejected, by tray: Pending that the owner decided on."""
     if not rejected:
         return ""
-    trays: dict[int, list[str]] = {}
-    for number, position in rejected:
-        trays.setdefault(number, []).append(str(position))
-    named = "; ".join(f"tray {n}: slide {', '.join(p)}" for n, p in trays.items())
+    named = _by_tray(rejected)
     return f"\n\nRejected, so nothing of them is kept ({named}). Accept any you want to keep first."
 
 
@@ -64,8 +69,7 @@ def finish_text(state: AppState) -> str:
 def _ready_text(unlooked: tuple[tuple[int, int], ...]) -> str:
     if not unlooked:
         return READY
-    named = "; ".join(f"tray {n}: {c}" for n, c in unlooked)
-    return READY_UNLOOKED.format(count=sum(c for _, c in unlooked), named=named)
+    return READY_UNLOOKED.format(count=len(unlooked), named=_by_tray(unlooked))
 
 
 def _rescanned_text(rescanned: tuple[tuple[int, int], ...]) -> str:

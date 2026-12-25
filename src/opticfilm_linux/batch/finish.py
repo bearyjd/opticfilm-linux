@@ -45,7 +45,7 @@ class Shown:
 
     rejected: tuple[tuple[int, int], ...] = ()  # (tray, position) whose pictures go for good
     rescanned: tuple[tuple[int, int], ...] = ()  # (tray, sweep version) the go approves
-    unlooked: tuple[tuple[int, int], ...] = ()  # (tray, count) accepted by the app alone
+    unlooked: tuple[tuple[int, int], ...] = ()  # (tray, slide) accepted by the app alone
     trays: tuple[int, ...] = ()  # trays whose working scans the go removes
 
 
@@ -140,14 +140,16 @@ def rescanned(manifest: BatchManifest) -> tuple[tuple[int, int], ...]:
 
 
 def unlooked(manifest: BatchManifest) -> tuple[tuple[int, int], ...]:
-    """(tray, count) of slides accepted by the app that the owner never decided on. Finishing
-    keeps their exports, but nobody has looked at them; the dialog says so before the go."""
-    counts = (
-        (t.number, sum(s.status is SlideStatus.ACCEPTED and not s.owner_decided for s in t.slides))
+    """(tray, slide) of each slide accepted by the app that the owner never decided on. Finishing
+    keeps their exports and is not refused (owner, 2026-12-25: warn but allow); the dialog names
+    them by holder and slide before the go."""
+    return tuple(
+        (t.number, s.position)
         for t in manifest.trays
         if not t.raw_removed
+        for s in t.slides
+        if s.status is SlideStatus.ACCEPTED and not s.owner_decided
     )
-    return tuple((number, count) for number, count in counts if count)
 
 
 def shown(store: BatchStore) -> Shown:
