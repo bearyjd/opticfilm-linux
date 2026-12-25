@@ -380,8 +380,8 @@ def test_the_saved_date_is_shown_beside_the_folder_name_and_follows(make, base):
     rig.wait(lambda: form.get("newBatchYear") == "1972")
 
 
-def test_a_date_the_owner_corrects_is_saved_and_no_longer_follows(make, base, tmp_path):
-    rig = make(base, tmp_path / "scans")
+def test_a_date_the_owner_corrects_is_saved_and_no_longer_follows(make, base):
+    rig = make(base)
     form = describe(rig)
     rig.wait(lambda: form.get("newBatchYear") == "1974")
     form.set("newBatchYear", "1975")  # the owner's own fix
@@ -401,7 +401,7 @@ def test_a_suggestion_used_before_choosing_the_base_keeps_following(make, base):
     form.set("newBatchKnow", "July 1981, Bergen")
     assert QMetaObject.invokeMethod(form.find("newBatchGuessApply"), "click")
     rig.settle(0.2)
-    rig.bridge.rememberPlaces(url(base), "", False)
+    rig.bridge.rememberPlaces(url(base), False)
     rig.wait(lambda: form.get("newBatchName") != "")
     form.set("newBatchKnow", "August 1982, Oslo")
     expected = rig.bridge.guessBatch("August 1982, Oslo")["description"]
@@ -410,10 +410,9 @@ def test_a_suggestion_used_before_choosing_the_base_keeps_following(make, base):
     assert form.get("newBatchYear") == "1982"
 
 
-def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base, tmp_path):
+def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base, work):
     """N7: closing the section again does not drop what the owner typed there."""
-    work = tmp_path / "scans"
-    rig = make(base, work)
+    rig = make(base)
     form = describe(rig)
     form.set("newBatchMoreOptions", True, "checked")
     form.set("newBatchAlbum", "Trips")
