@@ -114,7 +114,18 @@ def read_folder(text: str, *, this_year: int | None = None) -> FolderReading:
     topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
     body = "+".join("-".join(words) for words in topics if words)
     name = f"{prefix}-{body}" if prefix and body else prefix or body
-    return FolderReading(_cap(unicodedata.normalize("NFC", name).lstrip(".")), reading.guess.date)
+    name = _cap(unicodedata.normalize("NFC", name).lstrip("."))
+    return FolderReading(_unambiguous(name, reading, year), reading.guess.date)
+
+
+def _unambiguous(name: str, reading: Reading, year: int) -> str:
+    """A name built from words that happens to start like a convention date ("may-72-harbor"
+    from "may 72, harbor", which saved no date) is joined with "+" there, so it never reads back
+    as a date the text did not save. Every word stays."""
+    again = read_text(name, this_year=year)
+    if again.kept and again.guess.date is not None and again.guess.date != reading.guess.date:
+        return name.replace("-", "+", 1)
+    return name
 
 
 def folder_name(text: str, *, this_year: int | None = None) -> str:

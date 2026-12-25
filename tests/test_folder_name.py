@@ -71,7 +71,8 @@ def test_folder_names_follow_the_owners_convention(text, expected):
         ("Winter Park, 1972", "1972-winter-park"),
         ("Mar del Plata, 1972", "1972-mar-del-plata"),
         ("summer of 1972, Rome", "summer-72-rome"),
-        ("June 30 party", "june-30-party"),  # a day, not a year
+        # a day, not a year: "june-30" would read back as June 1930, so "+" joins it
+        ("June 30 party", "june+30-party"),
         # no house-number rules: the first year said is the date, shown beside the name
         ("House at 1950 Main Street, 1972", "1950-house-at-main-street+1972"),
         ("Hotel 2000, 1972", "2000-hotel+1972"),
@@ -193,3 +194,14 @@ def test_the_result_is_deterministic():
 def test_a_long_name_is_cut_to_fit_in_bytes_too():
     name = folder_name("1974, " + " ".join(["\U00020000" * 10] * 8))
     assert len(name.encode("utf-8")) <= 200 and name.startswith("1974-")
+
+
+@pytest.mark.parametrize(
+    "text", ["may 72, harbor", "sep 68 lake", "72 74 harbor", "summer 68 pier", "June 30 party"]
+)
+def test_a_name_never_reads_back_as_a_date_the_text_did_not_save(text):
+    """A free-text name that happens to start like a convention date is not read as one."""
+    reading = read_folder(text, this_year=2026)
+    again = read_folder(reading.name, this_year=2026)
+    assert again.date == reading.date
+    assert again.name == reading.name
