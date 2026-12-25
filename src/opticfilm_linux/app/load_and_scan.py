@@ -9,13 +9,19 @@ auto-eject, a timer or the front-panel button never start it. One holder-pool jo
 holder reservation from the load until the hand-over to the scan, which happens in one critical
 section. The load is sent at most once per click; the first anomaly (load error, no fresh READY
 in time, an ERROR/INTERRUPTED/NOT_CONNECTED poll, a close request) ends it without a scan.
+
+Exports and other jobs that only read raw scans run beside it (owner-approved 2026-11-28).
+Removing raw scans never does, in either order: a removal queued or running refuses the click,
+and while a Load & scan loads, waits for READY or scans, the owner's removal is refused and the
+automatic cleanup is postponed until the scan is over (never dropped).
 """
 
 from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Literal
 
 from opticfilm_linux.app.holder import (
@@ -23,7 +29,6 @@ from opticfilm_linux.app.holder import (
     NEXT_STRIP_OFF,
     REFUSED,
     SCANNER_INTERRUPTED,
-    WAIT_EXPORT,
     WAIT_HOLDER,
 )
 from opticfilm_linux.app.messages import holder_failed_text
@@ -63,6 +68,10 @@ STOPPED_CLOSING = (
     "Load & scan stopped by the close request: the holder was loaded, not scanned. "
     "Press Close again."
 )
+WAIT_RAW_REMOVAL = "Wait for the raw scans to be removed, then try again"
+WAIT_SCAN_BEFORE_REMOVAL = (
+    "Wait for Load & scan to finish its scan, then remove the raw scans again"
+)
 CONFIRMATION_LOG = "Load & scan: the owner confirmed the holder is seated and latched"
 
 
@@ -79,6 +88,8 @@ class LoadAndScanCommands:
         self._load_scan_owned = False  # this job holds ``_holder_busy`` (until the hand-over)
         self._load_scan_cancel = threading.Event()  # a close request: stop, never scan
         self._release_mark: tuple[int, int] | None = None  # (latch applied, sequence) at RELEASED
+        self._raw_removing = 0  # raw removals queued or running (owner's, or an automatic step)
+        self._raw_postponed: set[int] = set()  # automatic cleanups waiting for the scan to end
 
     @property
     def load_and_scan_enabled(self) -> bool:
@@ -128,8 +139,8 @@ class LoadAndScanCommands:
         refusal = self._holder_refusal()
         if refusal is not None:
             return refusal
-        if self._long_jobs or self._job_futures:
-            return WAIT_EXPORT
+        if self._raw_removing:  # an export or other job that keeps the raw scans never refuses
+            return WAIT_RAW_REMOVAL
         if session is None or None in (session.runner, session.holder, session.poller):
             return NO_SCANNER
         if status is ScannerStatus.INTERRUPTED:
@@ -175,6 +186,55 @@ class LoadAndScanCommands:
         """Under the lock, when a batch is attached or detached."""
         self._load_scan_phase = "idle"
         self._release_mark = None
+        self._raw_postponed = set()  # an opened batch resumes its own automatic work
+
+    # -- raw removal never runs beside a Load & scan --------------------------------------------
+
+    def _load_scan_busy(self) -> bool:
+        """Under the lock: a Load & scan is loading, waiting for READY, or its scan is queued
+        or running."""
+        if self._load_scan_owned or self._load_scan_moving():
+            return True
+        if self._load_scan_phase != "scanning":
+            return False
+        session = self._session
+        runner = session.runner if session is not None else None
+        return bool(self._scans_queued or (runner is not None and runner.scan_pending()))
+
+    def _reserve_raw_removal(self) -> str | None:
+        """Under the lock: count a raw removal from now until ``_end_raw_removal``, or say why
+        it must wait. The same lock as the Load & scan reservation, so neither slips past."""
+        if self._load_scan_busy():
+            return WAIT_SCAN_BEFORE_REMOVAL
+        self._raw_removing += 1
+        return None
+
+    def _end_raw_removal(self) -> None:
+        with self._lock:
+            self._raw_removing -= 1
+
+    @contextmanager
+    def _automatic_raw_removal(self, number: int) -> Iterator[bool]:
+        """Around one automatic cleanup step: True while it may remove. False during a Load &
+        scan: the tray is remembered and due again once the scan is over."""
+        with self._lock:
+            allowed = self._reserve_raw_removal() is None
+            if not allowed:
+                self._raw_postponed.add(number)
+        if not allowed:
+            log.info("tray %d: raw cleanup postponed until Load & scan has scanned", number)
+        try:
+            yield allowed
+        finally:
+            if allowed:
+                self._end_raw_removal()
+
+    def _take_postponed_cleanup(self) -> None:
+        """Under the lock, before automatic work is submitted: once no Load & scan runs, the
+        postponed cleanups are due again."""
+        if self._raw_postponed and not self._load_scan_busy():
+            self._auto_due |= self._raw_postponed
+            self._raw_postponed = set()
 
     # -- the job on the holder worker ---------------------------------------------------------
 

@@ -122,5 +122,6 @@ def test_manual_controller_filter_excludes_remaining_raw_on_worker(store):
     )
     controller._run_writer = lambda job, *_: job(None)
     controller._schedule_auto = lambda _session, due: queued.extend(due)
+    controller._take_postponed_cleanup = lambda: None  # no Load & scan postponed anything
     ReviewCommands._submit_auto_due(controller)
     assert not queued

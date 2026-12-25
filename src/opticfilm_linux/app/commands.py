@@ -543,9 +543,16 @@ class ReviewCommands:
                 if session is not None:
                     self._resume_auto_backlog(session)
 
+        with self._lock:
+            refusal = self._reserve_raw_removal()  # counted until the job has ended
+        if refusal is not None:
+            self._set(_banner=Banner(refusal))
+            return
         if not self._closing.is_set():
             self._cancel_free.clear()
-        self._after_pending_commands(job, "Could not free disk space")
+        self._after_pending_commands(
+            job, "Could not free disk space", on_finished=self._end_raw_removal
+        )
 
     def _after_pending_commands(
         self,
@@ -597,12 +604,15 @@ class ReviewCommands:
     def _auto_pipeline(self, store: BatchStore):
         from opticfilm_linux.app import controller
 
-        return controller.AutoPipeline(store, cancel=self._cancel_auto, on_update=self._rebuild)
+        pipeline = controller.AutoPipeline(store, cancel=self._cancel_auto, on_update=self._rebuild)
+        pipeline.raw_removal = self._automatic_raw_removal  # waits for a Load & scan
+        return pipeline
 
     def _submit_auto_due(self) -> None:
         """Leave the event lock before handing any job to the command/jobs workers."""
         with self._lock:
             session = self._session
+            self._take_postponed_cleanup()
             due, self._auto_due = self._auto_due, set()
             if session is None or session.runner is None or self._cancel_auto.is_set():
                 return
@@ -661,6 +671,8 @@ class ReviewCommands:
             self._rebuild()
 
         def release_reservation() -> None:
+            if release:
+                self._end_raw_removal()  # counted by ``confirm_free_held``
             with self._lock:
                 if self._session is session:
                     self._auto_active.discard(number)
@@ -714,7 +726,8 @@ class ReviewCommands:
             if session is None or session.runner is None:
                 return
             busy = number in self._auto_active
-            if not busy:
+            refusal = None if busy else self._reserve_raw_removal()
+            if not busy and refusal is None:
                 self._auto_active.add(number)
         if busy:
             self._set(
@@ -722,6 +735,9 @@ class ReviewCommands:
                     f"Tray {number}: wait for automatic export to finish, then free raw scans again"
                 )
             )
+            return
+        if refusal is not None:
+            self._set(_banner=Banner(refusal))
             return
         self._queue_auto(session, number, release=True)
 

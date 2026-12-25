@@ -183,7 +183,9 @@ hands-free tray with these defaults has not been run on the scanner.
 - **Load & scan** (one press, or Enter when that is the main button, after an eject the app saw finish) is off by default and has not been run on the scanner; its supervised
   hardware check has not been done; the project keeps it off by default until that has passed
   twice, and nothing in the app prevents switching it on, so do not enable it before then. See the README
-  section "Keyboard and workflow settings".
+  section "Keyboard and workflow settings". It works while the last tray exports. It waits while
+  raw scans are being removed. While it loads or scans, **Free disk space** says to wait, and the
+  automatic raw cleanup waits and runs after the scan.
 - Eject with the app's **Eject holder** button, or the scanner's front-panel Eject button.
   The panel button works while the app window is idle, not during a scan or holder move.
 - Look at the holder. Confirm it is released before you pull it.

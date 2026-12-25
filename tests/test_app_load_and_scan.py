@@ -20,6 +20,7 @@ from opticfilm_linux.app.load_and_scan import (
     SCANNER_NOT_WAITING,
     STOPPED_ANOMALY,
     STOPPED_CLOSING,
+    WAIT_RAW_REMOVAL,
 )
 from opticfilm_linux.app.messages import holder_failed_text
 from opticfilm_linux.scanner.base import ScanError, ScannerStatus, StatusReading
@@ -435,15 +436,28 @@ def test_refused_while_other_work_is_queued(build, tmp_path, field, message):
             setattr(controller, field, 0 if field != "_holder_busy" else False)
 
 
-def test_refused_while_an_export_job_is_out(build, tmp_path):
+def test_refused_while_raw_scans_are_being_removed(build, tmp_path):
+    controller, scanner = build()
+    released(controller, scanner, tmp_path)
+    with controller._lock:
+        controller._raw_removing = 1
+    try:
+        assert_refused(controller, scanner, WAIT_RAW_REMOVAL)
+    finally:
+        with controller._lock:
+            controller._raw_removing = 0
+
+
+def test_accepted_while_an_export_job_is_out(build, tmp_path):
+    """Owner-approved 2026-11-28: an export does not talk to the scanner."""
     controller, scanner = build()
     released(controller, scanner, tmp_path)
     with controller._lock:
         controller._long_jobs = 1
     try:
         controller.load_and_scan()
-        settle(controller)
-        assert scanner.load_calls == 0
+        wait_until(controller, lambda: scanner.scans == 1, SHORT)
+        assert scanner.load_calls == 1
     finally:
         with controller._lock:
             controller._long_jobs = 0
