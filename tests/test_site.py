@@ -49,8 +49,8 @@ def test_the_page_keeps_the_readme_warnings():
     text = " ".join(re.sub(r"<[^>]+>", "", PAGE).split())
     readme = " ".join((ROOT / "README.md").read_text().replace("> ", "").split())
     warning = (
-        "Real scanning has worked in limited tests on one unit; it is not "
-        "yet reliable for a full tray at high resolution."
+        "Real scanning has worked on one unit, including 14 holders in one day at 3600 dpi; "
+        "it has not been tested widely enough to call it reliable."
     )
     for claim in (warning, "Not affiliated with Plustek"):
         assert claim in text and claim in readme

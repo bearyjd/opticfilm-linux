@@ -18,8 +18,9 @@ Scan mounted slides on Linux, four at a time, and review them before you export.
 Native Linux support for the **Plustek OpticFilm 135i** film scanner (USB `07b3:1436`): scan a
 four-slide holder and get finished, enhanced slides.
 
-> **Status: early development. Real scanning has worked in limited tests on one unit; it is not
-> yet reliable for a full tray at high resolution.** Not affiliated with Plustek. See
+> **Status: early development. Real scanning has worked on one unit,
+> including 14 holders in one day at 3600 dpi; it has not been tested widely enough to call it
+> reliable.** Not affiliated with Plustek. See
 > [Real scanner status](#real-scanner-status).
 
 ## What works today
