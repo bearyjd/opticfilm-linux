@@ -20,6 +20,7 @@ from typing import Literal
 from opticfilm_linux.app.auto import AutoPipeline as AutoPipeline
 from opticfilm_linux.app.commands import ReviewCommands
 from opticfilm_linux.app.eject_watch import UNIT, EjectWatch
+from opticfilm_linux.app.finish_commands import FinishCommands
 from opticfilm_linux.app.first_load import FirstLoadCommands
 from opticfilm_linux.app.holder import WAIT_HOLDER, HolderCommands
 from opticfilm_linux.app.jobs import (
@@ -47,6 +48,7 @@ from opticfilm_linux.app.state import (
     Attach,
     Banner,
     ExportView,
+    FinishView,
     FreeSpaceView,
     LayoutCommit,
     build_state,
@@ -98,6 +100,7 @@ class _Session:
 
 
 class Controller(
+    FinishCommands,
     FirstLoadCommands,
     HolderCommands,
     LifecycleCommands,
@@ -177,6 +180,7 @@ class Controller(
         self._banner: Banner | None = None
         self._export: ExportView | None = None
         self._free_space: FreeSpaceView | None = None
+        self._finish: FinishView | None = None
         self._cancel_export = threading.Event()
         self._cancel_free = threading.Event()
         self._cancel_auto = threading.Event()
@@ -480,6 +484,7 @@ class Controller(
             self._enhancing = set()
             self._export = None
             self._free_space = None
+            self._finish = None
             self._auto_due = set()
             self._auto_active = set()
             self._auto_retried = set()
@@ -674,6 +679,7 @@ class Controller(
                 banner=self._banner,
                 export=self._export,
                 free_space=self._free_space,
+                finish=self._finish,
                 holder_control=session is not None and session.holder is not None,
                 holder_busy=self._holder_busy,
                 next_strip=self._next_strip,

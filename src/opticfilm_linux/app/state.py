@@ -13,6 +13,7 @@ from opticfilm_linux.batch.empty import (
     is_empty_confirmed,
     is_known_empty,
 )
+from opticfilm_linux.batch.finish import remaining as finish_remaining
 from opticfilm_linux.batch.meta_sync import out_of_date_keys
 from opticfilm_linux.batch.metadata import resolve
 from opticfilm_linux.batch.model import (
@@ -101,6 +102,19 @@ class FreeSpaceView:
     message: str = ""
     sweeps: tuple[tuple[int, int], ...] = ()  # (tray number, sweep version) shown
     rescanned: tuple[int, ...] = ()  # trays whose earlier scans go too
+
+
+@dataclass(frozen=True)
+class FinishView:
+    """Finish collection: what the check found, then what finishing did."""
+
+    problems: tuple[str, ...]  # why finishing would keep everything; () when it may go ahead
+    running: bool = False
+    freed: int | None = None  # bytes removed, once finishing has run
+    kept: tuple[str, ...] = ()  # why some working scans stayed after finishing
+    rejected: tuple[tuple[int, int], ...] = ()  # (tray, position) whose pictures go for good
+    remaining: bool = False  # already finished: this removes what an earlier finish left
+    rescanned: tuple[tuple[int, int], ...] = ()  # (tray, sweep) the go approves; see finish.py
 
 
 LoadPhase = Literal["idle", "jogging", "await_reinsert", "loading", "done", "failed"]
@@ -313,6 +327,10 @@ class AppState:
     switch_carry: SwitchCarry | None = None  # only while no batch is open after a switch
     lifecycle_finished: int = 0  # batch changes finished, successful or not; see tickets
     created: Created | None = None  # the latest create that attached; kept after a close
+    work_area: bool = False  # the batch lives in the app's work area and is cleaned by finishing
+    finished: bool = False  # the owner finished the collection: no more scans
+    finish_left: bool = False  # finished, but some working scans are still there
+    finish: FinishView | None = None  # the Finish collection dialog's content
 
 
 EMPTY_STATE = AppState(
@@ -438,6 +456,7 @@ def _scanner_fields(
         "scanner": scanner,
         "scanner_text": scanner_text(scanner, batch_open=manifest is not None),
         "can_scan": manifest is not None
+        and not manifest.finished
         and scanner is ScannerStatus.READY
         and holder_latch is not HolderLatch.RELEASED
         and not scan_pending
@@ -529,6 +548,7 @@ def build_state(
     banner: Banner | None,
     export: ExportView | None,
     free_space: FreeSpaceView | None,
+    finish: FinishView | None = None,
     holder_control: bool = False,
     holder_busy: bool = False,
     next_strip: bool | None = None,
@@ -558,8 +578,18 @@ def build_state(
         banner_can_close=_banner_can_close(manifest, banner),
         export=export,
         free_space=free_space,
+        finish=finish,
         can_finish_box=_can_finish_box(manifest, busy, runner_busy, updating),
+        **_work_area_fields(manifest),
     )
+
+
+def _work_area_fields(manifest: BatchManifest | None) -> dict[str, bool]:
+    return {
+        "work_area": bool(manifest and manifest.work_area),
+        "finished": bool(manifest and manifest.finished),
+        "finish_left": bool(manifest and finish_remaining(manifest)),
+    }
 
 
 def _banner_can_close(manifest: BatchManifest | None, banner: Banner | None) -> bool:

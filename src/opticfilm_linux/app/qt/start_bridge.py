@@ -240,7 +240,8 @@ class StartBridge(QuickBridge):
         description: str = "",
         folder_name: str = "",
     ) -> None:
-        """Slot lists are per holder slot, slot 1 first; ``folder_name`` overrides ``name``'s."""
+        """Slot lists are per holder slot, slot 1 first. ``folder_name`` (the quick path) overrides
+        ``name``'s and puts the batch in the app's work area."""
         if self._create_running():
             return
         folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), folder_name or name)
@@ -262,9 +263,14 @@ class StartBridge(QuickBridge):
             section_size=section_size,
             description=description,
             base=self._switch_base(),
-            library=self._remembered()[0] if folder_name else None,
+            **self._quick_target(folder_name),
         )
         self._create_started(ticket)
+
+    def _quick_target(self, folder_name: str) -> dict[str, Any]:
+        """The quick path's base directory, checked again at create, and the app's work area."""
+        quick = bool(folder_name)
+        return {"library": self._remembered()[0] if quick else None, "work_area": quick}
 
     @Slot(str, result="QVariantMap")
     def guessBatch(self, text: str) -> dict[str, Any]:  # noqa: N802

@@ -96,6 +96,13 @@ def test_every_manifest_boolean_accepts_boolean_values(path, value):
     for part in path[:-1]:
         target = target[part]
     target[path[-1]] = value
+    if value and path[-1] in ("work_area", "finished"):
+        # only a work-area batch (version 2) is finished, and a tray only with its batch
+        data.update(
+            version=2,
+            work_area=True,
+            finished=path[-1] == "finished" or data.get("finished", False),
+        )
     loaded = json.loads(to_json(from_json(json.dumps(data))))
     for part in path[:-1]:
         loaded = loaded[part]

@@ -6,9 +6,10 @@ they know about the collection; the folder name comes from that (``batch/folder_
 - Exported JPEGs go straight into ``<base>/<folder>/``, as in the owner's existing library.
   With box and section folders switched on (More options) the old layout is kept instead:
   ``<base>/<folder>/box-N/<section>/``.
-- The working scans (raw sweeps and batch.json, large) go to a separate remembered place,
-  ``<work>/<folder>/``, never inside the library. Whether they should go inside the collection
-  folder instead is the owner's call: ``WORK_INSIDE_COLLECTION`` is the one switch.
+- The working scans (raw sweeps, previews, batch.json; large) go to the app's own work area
+  (``app/work_area.py``), never inside the library, and are removed when the owner finishes the
+  collection (``batch/finish.py``). The owner settled this: "like a tmp directory that
+  autocleans when scanning is finished and accepted".
 
 ``plan_batch`` never touches the disk (it runs as the owner types). ``collection_folder_note``
 reads it and runs on a worker; ``place_problem``, the part of it that must block, runs again
@@ -23,12 +24,9 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from opticfilm_linux.app import places
+from opticfilm_linux.app import work_area
 from opticfilm_linux.app.prefs import Prefs
 
-WORK_INSIDE_COLLECTION = False  # owner question: working scans inside the collection folder?
-INSIDE_FOLDER = "working-scans"  # their subfolder when they are
-WORK_SUFFIX = "-working-scans"  # the default place: beside the base directory
 MAX_FOLDER = 120
 MAX_FOLDER_BYTES = 200  # a collection's limit too; file systems stop at 255
 TOO_MANY_BYTES = "This folder name is too long; shorten it."
@@ -36,16 +34,14 @@ EXISTS = "This folder already exists"  # the notes that ask for a confirmation, 
 FILE_IN_THE_WAY = "A file with this name already exists in the base directory. Choose another name."
 MAX_LOOKED_AT = 5000  # entries read to count what an existing folder holds
 PICTURES = (".jpg", ".jpeg", ".tif", ".tiff", ".png")
-CHANGE_WORK = "Choose another place under More options (Working scans in)."
 BOX_FOLDER_TOO_LONG = "With box and section folders the folder name can be at most 64 characters."
 
 LIBRARY_FOLDER_KEY = "quick/library_folder"
-WORK_FOLDER_KEY = "quick/work_folder"
 BOX_FOLDERS_KEY = "quick/box_folders"
 
 INSIDE_LIBRARY = (
-    "Working scans cannot go inside the base directory. Choose another place for them under "
-    "More options."
+    "The app keeps working scans in its own work area, and that cannot be inside the base "
+    "directory or hold it. Choose another base directory."
 )
 
 
@@ -84,19 +80,16 @@ def folder_problem(folder: str) -> str:
     return ""
 
 
-def default_work_folder(base: Path) -> Path:
-    return base.parent / f"{base.name}{WORK_SUFFIX}"
-
-
 def _within(inner: Path, outer: Path) -> bool:
     inner, outer = Path(os.path.abspath(inner)), Path(os.path.abspath(outer))
     return inner == outer or inner.is_relative_to(outer)
 
 
-def plan_batch(
-    base: Path | None, work: Path | None, folder: str, *, box_folders: bool
-) -> BatchPlan:
-    """The folders a create would use; pure, never reads the disk."""
+def plan_batch(base: Path | None, work: Path, folder: str, *, box_folders: bool) -> BatchPlan:
+    """The folders a create would use; pure, never reads the disk.
+
+    ``work`` is the app's work area. A create picks a free folder there for the batch (``-2`` and
+    so on when an earlier batch of the same collection is still there)."""
     folder = normal_folder(folder)  # one spelling for the check, the preview and the folders
     problem = folder_problem(folder)
     if base is None:
@@ -107,11 +100,6 @@ def plan_batch(
         return BatchPlan(None, None, "", BOX_FOLDER_TOO_LONG)  # a collection's own limit
     collection_dir = base / folder
     export_dir = base if box_folders else collection_dir
-    if WORK_INSIDE_COLLECTION:
-        return BatchPlan(
-            collection_dir / INSIDE_FOLDER, export_dir, folder if box_folders else "", "", folder
-        )
-    work = work or default_work_folder(base)
     if _within(work, base) or _within(base, work):
         return BatchPlan(None, None, "", INSIDE_LIBRARY, folder)
     return BatchPlan(work / folder, export_dir, folder if box_folders else "", "", folder)
@@ -133,14 +121,16 @@ def _nearest_existing(path: Path) -> Path:
 
 
 def _work_problem(base: Path, work: Path) -> str:
+    """Why the app's work area cannot hold this batch's working scans, or "". The app chooses
+    that place (``work_area``), so the owner is told what is wrong, not asked for another one."""
     real_work, real_base = _real(work), _real(base)
     if _within(real_work, real_base) or _within(real_base, real_work):
         return INSIDE_LIBRARY
-    lost = places.lost_at_restart(real_work)  # by file system: /run/media/<user>/ is a drive
-    if lost:
-        return f"Working scans at {work} would be lost: {lost}. {CHANGE_WORK}"
+    unsafe = work_area.place_problem(work)
+    if unsafe:
+        return f"Working scans cannot be kept in the app's work area: {unsafe}"
     if not os.access(_nearest_existing(real_work), os.W_OK | os.X_OK):
-        return f"Working scans cannot be written to {work}. {CHANGE_WORK}"
+        return f"Working scans cannot be written to {work}. Check that folder's permissions."
     return ""
 
 
@@ -172,7 +162,7 @@ def place_problem(base: Path | None, work: Path | None, folder: str) -> str:
                 f"A folder named “{twin}”, spelled with different characters, is already in the "
                 "base directory. Rename it or choose another name."
             )
-        return _work_problem(base, work or default_work_folder(base))
+        return _work_problem(base, work or work_area.app_work_root())
     except OSError as exc:
         return f"The base directory {base} cannot be read ({exc.strerror or exc})."
 
@@ -226,16 +216,11 @@ def _path(text: str | None) -> Path | None:
     return Path(text) if text else None
 
 
-def remembered_places(prefs: Prefs) -> tuple[Path | None, Path | None, bool]:
-    """The base directory, the working-scans place and the box-folder choice last used."""
-    return (
-        _path(prefs.get(LIBRARY_FOLDER_KEY)),
-        _path(prefs.get(WORK_FOLDER_KEY)),
-        (prefs.get(BOX_FOLDERS_KEY) or "") == "1",
-    )
+def remembered_places(prefs: Prefs) -> tuple[Path | None, bool]:
+    """The base directory and the box-folder choice last used."""
+    return _path(prefs.get(LIBRARY_FOLDER_KEY)), (prefs.get(BOX_FOLDERS_KEY) or "") == "1"
 
 
-def remember_places(prefs: Prefs, base: Path, work: Path | None, *, box_folders: bool) -> None:
+def remember_places(prefs: Prefs, base: Path, *, box_folders: bool) -> None:
     prefs.set(LIBRARY_FOLDER_KEY, str(base))
-    prefs.set(WORK_FOLDER_KEY, str(work) if work is not None else "")
     prefs.set(BOX_FOLDERS_KEY, "1" if box_folders else "0")

@@ -23,6 +23,8 @@ from opticfilm_linux.batch.model import (
 from opticfilm_linux.provenance import ScanEvidence
 
 MANIFEST_VERSION = 1
+WORK_AREA_VERSION = 2  # a batch in the app's work area (BatchManifest.work_area)
+READABLE_VERSIONS = (MANIFEST_VERSION, WORK_AREA_VERSION)
 
 
 class ManifestFormatError(ValueError):
@@ -48,6 +50,9 @@ def to_json(manifest: BatchManifest) -> str:
         data.pop("released_render")
     if not manifest.first_tray_released:
         data.pop("first_tray_released")
+    for key in ("work_area", "finished"):
+        if not data[key]:
+            data.pop(key)
     for key, default in {"collection": "", "box": 1, "section": "a", "section_size": 140}.items():
         if data[key] == default:
             del data[key]
@@ -83,6 +88,7 @@ def _omit_tray_defaults(trays: list[dict[str, Any]]) -> None:
             ("auto_failed", ()),
             ("auto_flagged", ()),
             ("skipped", ()),
+            ("finished", False),
             ("base_sweep", 1),
         ):
             if tray[key] == default:
@@ -245,6 +251,7 @@ def _tray(data: dict[str, Any]) -> TrayRecord:
         evidence=_evidence(data.get("evidence")),
         meta=_meta(data),
         skipped=_skipped(data),
+        finished=data.get("finished", False),
         base_sweep=_base_sweep(data),
         before_rescan=_tray(data["before_rescan"]) if data.get("before_rescan") else None,
     )
@@ -289,9 +296,11 @@ def from_json(text: str) -> BatchManifest:
         data = json.loads(text)
         if not isinstance(data, dict):
             raise ManifestFormatError("manifest must be a JSON object")
-        if data.get("version") != MANIFEST_VERSION:
+        if data.get("version") not in READABLE_VERSIONS:
             raise ManifestFormatError(f"unsupported manifest version {data.get('version')!r}")
         _validate_booleans(data, BatchManifest)
+        if data.get("work_area", False) != (data["version"] == WORK_AREA_VERSION):
+            raise ManifestFormatError("a work-area batch is version 2, and only it")
         return BatchManifest(
             name=data["name"],
             album=data["album"],
@@ -308,6 +317,8 @@ def from_json(text: str) -> BatchManifest:
             section=data.get("section", "a"),
             section_size=data.get("section_size", 140),
             description=data.get("description", ""),
+            work_area=data.get("work_area", False),
+            finished=data.get("finished", False),
         )
     except ManifestFormatError:
         raise

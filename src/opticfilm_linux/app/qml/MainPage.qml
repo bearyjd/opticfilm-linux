@@ -197,7 +197,7 @@ Kirigami.Page {
     readonly property bool ownerEditing: textHasFocus() || metaStrip.descriptionDirty || metaStrip.dateDirty
         || reexportDialog.visible || recoverDialog.visible || rescanDialog.visible || heldReleaseDialog.visible
         || confirmScannerDialog.visible || finishBoxDialog.visible || exportDialog.visible || emptyFramesDialog.visible
-        || freeSpaceDialog.visible || orientationDialog.visible || loadHelpDialog.visible
+        || freeSpaceDialog.visible || finishCollectionDialog.visible || orientationDialog.visible || loadHelpDialog.visible
         || workflowSettingsDialog.visible || trayMetaDialog.visible || sheet.menuOpen || overflowMenuOpen()
         || statusArea.firstLoadCancelOpen
         || (!!page.Window.window && page.Window.window.windowDialogOpen === true)
@@ -326,6 +326,9 @@ Kirigami.Page {
     }
     FreeSpaceDialog {
         id: freeSpaceDialog
+    }
+    FinishCollectionDialog {
+        id: finishCollectionDialog
     }
     OrientationDialog {
         id: orientationDialog
@@ -592,10 +595,24 @@ Kirigami.Page {
                             objectName: "freeSpaceAction"
                             text: qsTr("Free disk space…")
                             icon.name: "edit-clear-all"
+                            // a work-area collection is cleaned by Finish collection, not tray by tray
+                            visible: !bridge.workArea
                             enabled: !bridge.readonly
                             onTriggered: {
                                 bridge.requestFreeSpace();
                                 freeSpaceDialog.open();
+                            }
+                        },
+                        Kirigami.Action {
+                            objectName: "finishCollectionAction"
+                            text: bridge.collectionFinished ? qsTr("Remove remaining working scans…") : qsTr("Finish collection…")
+                            tooltip: qsTr("Check every slide, then remove the working scans")
+                            icon.name: "checkmark"
+                            visible: bridge.workArea && (!bridge.collectionFinished || bridge.finishLeft)
+                            enabled: !bridge.readonly
+                            onTriggered: {
+                                bridge.requestFinishCollection();
+                                finishCollectionDialog.open();
                             }
                         },
                         Kirigami.Action {

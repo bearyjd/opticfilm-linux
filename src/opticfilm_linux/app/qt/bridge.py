@@ -32,6 +32,7 @@ from opticfilm_linux.app.prefs import (
     remember_theme,
 )
 from opticfilm_linux.app.qt.destination import DestinationCheck
+from opticfilm_linux.app.qt.finish_bridge import FinishBridge
 from opticfilm_linux.app.qt.models import DictListModel, SheetModel
 from opticfilm_linux.app.qt.selection import FIELDS
 from opticfilm_linux.app.qt.sheet import (
@@ -43,7 +44,6 @@ from opticfilm_linux.app.qt.sheet import (
     sheet_rows,
 )
 from opticfilm_linux.app.qt.theme import make_palette, qml_palette_colors
-from opticfilm_linux.app.qt.workflow_bridge import WorkflowBridge
 from opticfilm_linux.app.state import EMPTY_STATE, AppState
 from opticfilm_linux.batch.model import ROTATIONS, SlideStatus
 
@@ -90,7 +90,7 @@ def _p(kind: Any, changed: Signal, read) -> Property:
     return Property(kind, lambda self: read(self._state, self), notify=changed)
 
 
-class Bridge(WorkflowBridge):
+class Bridge(FinishBridge):
     changed = Signal()
     themeChanged = Signal()
     batchReplaced = Signal()  # noqa: N815
@@ -223,6 +223,7 @@ class Bridge(WorkflowBridge):
             [] if number is None else [_slide_dict(number, c) for c in state.slides]
         )
         self.changed.emit()
+        self.finishChanged.emit()
         if replaced:
             self.batchReplaced.emit()
         self._run_scan_token(state)

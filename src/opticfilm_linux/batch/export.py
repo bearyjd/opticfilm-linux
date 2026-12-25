@@ -56,6 +56,8 @@ from opticfilm_linux.batch.cleanup_state import (
 from opticfilm_linux.batch.empty import check_raw_coverage, is_empty_confirmed, scanned_slides
 from opticfilm_linux.batch.enhance import RawRemoved, options_for, require_scanned
 from opticfilm_linux.batch.export_contract import (
+    _complete_stage,
+    _delivers,
     _export_receipt,
     _metadata_spec,
     _pending_slides,
@@ -410,10 +412,10 @@ def _durable_digest(path: Path, root: Path) -> str:
 
 
 def _verify_export(tray: TrayRecord, *, jpeg_only: bool) -> None:
-    if tray.stage is not TrayStage.EXPORTED or not tray.slides:
+    if not _complete_stage(tray) or not tray.slides:
         raise BatchError(f"tray {tray.number} is not fully exported")
     for slide in tray.slides:
-        if slide.status in NO_DELIVERY:
+        if not _delivers(tray, slide):  # by slide, never by position: positions can repeat
             continue
         try:
             if (
@@ -481,6 +483,8 @@ def _verify_raw(store: BatchStore, tray: TrayRecord, folders: tuple[Path, ...]) 
         slides = split_positions(load_sweep(current))
         check_raw_coverage(tray, slides)
         for slide in scanned_slides(tray):
+            if slide.status is not SlideStatus.BLANK and not _delivers(tray, slide):
+                continue  # rejected in a finished collection: no export to match
             current_digest = raw_region_sha256(slides[slide.position])
             if slide.status is SlideStatus.BLANK:
                 if not is_empty_confirmed(tray, slide) or slide.blank_fingerprint != current_digest:
@@ -628,6 +632,12 @@ def _check_blank_decisions(tray: TrayRecord) -> None:
         )
 
 
+# Free space and automatic cleanup never touch a work-area collection: only Finish removes it
+WORK_AREA_UNFINISHED = (
+    "working scans in the app's work area are removed when you finish the collection"
+)
+
+
 def _cleanup_policy(
     manifest: BatchManifest, number: int, *, release_first: bool, approved_sweep: int = 0
 ) -> None:
@@ -640,6 +650,8 @@ def _cleanup_policy(
         raise CleanupPolicyRefused(
             f"tray {number} was scanned again; its raw scans are kept until you approve the new one"
         )
+    if manifest.work_area and not tray.finished:
+        raise CleanupPolicyRefused(WORK_AREA_UNFINISHED)
     _check_blank_decisions(tray)
     if _unreviewed_flags(tray):
         raise CleanupPolicyRefused("flagged slides require owner review before freeing raw")
@@ -649,6 +661,8 @@ def _cleanup_policy(
     released = manifest.first_tray_released and manifest.released_render == _release_defaults(
         manifest.defaults
     )
+    if tray.finished:
+        return  # the owner finished the collection: that is the approval, for these settings too
     if automatic and not released and not (release_first and _release_candidate(manifest, number)):
         raise CleanupPolicyRefused(
             "the first held tray requires explicit owner release for these settings"
@@ -685,7 +699,7 @@ def check_cleanup_allowed(
     if tray.raw_removed:
         _check_interrupted_cleanup(store, tray, _checked_snapshot)
         return tray
-    if tray.stage is not TrayStage.EXPORTED:
+    if not _complete_stage(tray):
         raise CleanupPolicyRefused(
             f"tray {number} is {tray.stage}; only exported trays can be cleaned up"
         )

@@ -1,0 +1,117 @@
+"""Finish collection in the window: offered only for a work-area batch, removes only on the go.
+
+Nothing touches hardware: the scanner is ``switch_rig``'s fake. Every name here is invented.
+Set OPTICFILM_SCREENSHOT_DIR to keep the dialog's screenshots.
+"""
+
+import dataclasses
+import os
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.qt
+pytest.importorskip("PySide6")
+
+import test_qt_smoke as smoke
+from PySide6.QtCore import QMetaObject, QObject
+from PySide6.QtTest import QTest
+from switch_rig import Rig
+
+from opticfilm_linux.batch.store import BatchStore
+from test_work_area_finish import ready_collection
+
+qapp = smoke.qapp
+
+
+@pytest.fixture
+def rig(qapp, sweep600_dir, tmp_path, monkeypatch):
+    with ready_collection(tmp_path, monkeypatch):
+        pass
+    made = Rig(sweep600_dir, smoke.manual_export_prefs())
+    made.bridge.openBatch(str(tmp_path / "work" / "trip"), False)
+    made.wait(lambda: made.bridge.hasBatch)
+    yield made
+    made.close()
+
+
+def _find(rig, name):
+    found = []
+    rig.wait(lambda: bool(found.append(rig.root.findChild(QObject, name)) or found[-1]))
+    return found[-1]
+
+
+def _sweeps(tmp_path):
+    return sorted((tmp_path / "work" / "trip").rglob("sweep-*"))
+
+
+def _open_dialog(rig):
+    action = _find(rig, "finishCollectionAction")
+    assert action.property("visible") is True
+    QMetaObject.invokeMethod(action, "trigger")
+    rig.wait(lambda: rig.bridge.hasFinish)
+
+
+def test_the_action_is_offered_for_a_work_area_batch(rig):
+    assert rig.bridge.workArea and not rig.bridge.collectionFinished
+
+
+def test_finishing_asks_then_removes_the_working_scans(rig, tmp_path):
+    out = os.environ.get("OPTICFILM_SCREENSHOT_DIR")
+    assert _sweeps(tmp_path)
+    _open_dialog(rig)
+    rig.wait(lambda: rig.bridge.finishReady)
+    assert _sweeps(tmp_path), "opening the dialog removes nothing"
+    text = _find(rig, "finishCollectionText").property("text")
+    assert "can only be changed by scanning it again" in text
+    assert "Rejected, so nothing of them is kept (tray 1: slide 2)" in text
+    assert _find(rig, "freeSpaceAction").property("visible") is False
+    confirm = _find(rig, "finishCollectionConfirm")
+    assert confirm.property("text") == "Finish and remove working scans"
+    QTest.qWait(200)
+    ready = rig.root.grabWindow()
+    QMetaObject.invokeMethod(confirm, "click")
+    rig.wait(lambda: rig.bridge.finishDone)
+    assert _sweeps(tmp_path) == []
+    assert "Collection finished" in _find(rig, "finishCollectionText").property("text")
+    rig.wait(lambda: rig.bridge.collectionFinished)
+    assert not rig.bridge.canScan
+    QTest.qWait(200)
+    done = rig.root.grabWindow()
+    if out:
+        ready.save(str(Path(out) / "finish-collection-ready.png"))
+        done.save(str(Path(out) / "finish-collection-done.png"))
+
+
+def test_a_problem_shows_the_reason_and_no_remove_button(rig, tmp_path):
+    store = rig.controller._session.store
+    store.update(
+        lambda m: dataclasses.replace(
+            m,
+            trays=tuple(
+                dataclasses.replace(
+                    t,
+                    slides=tuple(dataclasses.replace(s, owner_decided=False) for s in t.slides),
+                )
+                for t in m.trays
+            ),
+        )
+    )
+    _open_dialog(rig)
+    rig.wait(lambda: "Nothing was removed" in rig.bridge.finishText)
+    assert "has not been looked at yet" in rig.bridge.finishText
+    assert _find(rig, "finishCollectionConfirm").property("visible") is False
+    assert _find(rig, "finishCollectionClose").property("text") == "Close"
+    assert _sweeps(tmp_path)
+
+
+def test_an_ordinary_batch_is_not_offered_finishing(qapp, sweep600_dir, tmp_path):
+    with BatchStore.create(tmp_path / "b", name="b"):
+        pass
+    plain = Rig(sweep600_dir, smoke.manual_export_prefs())
+    try:
+        plain.bridge.openBatch(str(tmp_path / "b"), False)
+        plain.wait(lambda: plain.bridge.hasBatch)
+        assert _find(plain, "finishCollectionAction").property("visible") is False
+    finally:
+        plain.close()

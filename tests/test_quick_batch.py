@@ -8,11 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from opticfilm_linux.app import places, quick_batch
+from opticfilm_linux.app import places, quick_batch, work_area
 from opticfilm_linux.app.prefs import MemoryPrefs
 from opticfilm_linux.app.quick_batch import (
     collection_folder_note,
-    default_work_folder,
     folder_problem,
     place_problem,
     plan_batch,
@@ -22,8 +21,12 @@ from opticfilm_linux.app.quick_batch import (
 
 
 @pytest.fixture(autouse=True)
-def _pytest_folders_count_as_kept(monkeypatch):
-    """pytest's folders may be on tmpfs, which the real check refuses for working scans."""
+def _work_area_beside_the_test_folder(monkeypatch, tmp_path_factory):
+    """Several tests use the test's own folder as the base; the app's work area (conftest puts it
+    under that folder) would then be inside the library, which is refused. pytest's folders may
+    be on tmpfs, which the real check refuses for working scans."""
+    work = tmp_path_factory.mktemp("work-area")
+    monkeypatch.setattr(work_area, "app_work_root", lambda: work)
     monkeypatch.setattr(places, "mounts", lambda: "")
 
 
@@ -77,37 +80,20 @@ def test_working_scans_never_go_into_the_library(tmp_path, inside):
     base = tmp_path / "library"
     work = base if inside == "same" else base / "sub"
     plan = plan_batch(base, work, "x", box_folders=False)
-    assert plan.problem == (
-        "Working scans cannot go inside the base directory. Choose another place for them "
-        "under More options."
-    )
+    assert plan.problem == quick_batch.INSIDE_LIBRARY
 
 
 def test_the_library_inside_the_working_place_is_refused_too(tmp_path):
     work = tmp_path / "scans"
     plan = plan_batch(work / "library", work, "x", box_folders=False)
-    assert plan.problem.startswith("Working scans cannot")
-
-
-def test_the_working_place_defaults_beside_the_base_directory(tmp_path):
-    base = tmp_path / "Pictures" / "slides"
-    assert default_work_folder(base) == tmp_path / "Pictures" / "slides-working-scans"
-
-
-def test_working_scans_inside_the_collection_folder_is_one_switch(tmp_path, monkeypatch):
-    """The owner may prefer the working scans inside the collection folder: one constant."""
-    monkeypatch.setattr(quick_batch, "WORK_INSIDE_COLLECTION", True)
-    base = tmp_path / "library"
-    plan = plan_batch(base, tmp_path / "ignored", "jul-81-bergen", box_folders=False)
-    assert plan.batch_dir == base / "jul-81-bergen" / quick_batch.INSIDE_FOLDER
-    assert plan.problem == ""
+    assert plan.problem == quick_batch.INSIDE_LIBRARY
 
 
 def test_places_are_remembered(tmp_path):
     prefs = MemoryPrefs()
-    assert remembered_places(prefs) == (None, None, False)
-    remember_places(prefs, tmp_path / "library", tmp_path / "scans", box_folders=True)
-    assert remembered_places(prefs) == (tmp_path / "library", tmp_path / "scans", True)
+    assert remembered_places(prefs) == (None, False)
+    remember_places(prefs, tmp_path / "library", box_folders=True)
+    assert remembered_places(prefs) == (tmp_path / "library", True)
 
 
 def test_a_new_folder_has_no_note(tmp_path):
@@ -151,11 +137,11 @@ def test_paths_are_compared_without_touching_the_disk(tmp_path):
 
 def test_box_folders_hold_the_collection_to_its_64_character_limit(tmp_path):
     long = "x" * 65
-    assert plan_batch(tmp_path, None, long, box_folders=False).problem == ""
-    plan = plan_batch(tmp_path, None, long, box_folders=True)
+    assert plan_batch(tmp_path, tmp_path.parent / "w", long, box_folders=False).problem == ""
+    plan = plan_batch(tmp_path, tmp_path.parent / "w", long, box_folders=True)
     assert plan.problem == quick_batch.BOX_FOLDER_TOO_LONG
     assert plan.export_dir is None
-    assert plan_batch(tmp_path, None, "x" * 64, box_folders=True).problem == ""
+    assert plan_batch(tmp_path, tmp_path.parent / "w", "x" * 64, box_folders=True).problem == ""
 
 
 def test_a_name_too_long_in_bytes_is_refused_before_the_disk_refuses_it(tmp_path):
@@ -187,7 +173,7 @@ def test_surrounding_spaces_are_trimmed_once_for_every_use(tmp_path):
     base = _library(tmp_path)
     (base / "rome-72").mkdir()
     (base / "rome-72" / "1.jpg").write_bytes(b"x")
-    plan = plan_batch(base, None, "  rome-72 ", box_folders=False)
+    plan = plan_batch(base, tmp_path / "scans", "  rome-72 ", box_folders=False)
     assert plan.folder == "rome-72" and plan.export_dir == base / "rome-72"
     assert plan.batch_dir.name == "rome-72"
     assert "holds 1 file" in collection_folder_note(base, "  rome-72 ")
@@ -258,22 +244,41 @@ def test_working_scans_reached_through_a_link_into_the_library_are_refused(tmp_p
     assert place_problem(base, tmp_path / "scans", "rome") == quick_batch.INSIDE_LIBRARY
 
 
+def _real_place_check(monkeypatch, table: str) -> None:
+    """The work area's real check (conftest stubs it), with this mount table; pytest's own
+    folders are under /tmp, which the real check refuses for a reason of its own."""
+    monkeypatch.setattr(places, "mounts", lambda: table)
+    monkeypatch.setattr(work_area, "CLEANED_BY_THE_SYSTEM", ())
+    real = work_area.unsafe_reason
+    monkeypatch.setattr(
+        work_area, "place_problem", lambda path: real(path, {}, Path("/nonexistent"), table)
+    )
+
+
 def test_working_scans_on_a_memory_file_system_are_refused(tmp_path, monkeypatch):
     base = _library(tmp_path)
     (tmp_path / "mem").mkdir()
-    monkeypatch.setattr(places, "mounts", lambda: f"tmpfs {tmp_path / 'mem'} tmpfs rw 0 0")
+    _real_place_check(monkeypatch, f"tmpfs {tmp_path / 'mem'} tmpfs rw 0 0")
     problem = place_problem(base, tmp_path / "mem" / "working-scans", "x")
-    assert "lost at restart" in problem and "Working scans in" in problem
+    assert "lost at restart" in problem and "app's work area" in problem
 
 
 def test_a_drive_under_run_media_works_as_base_and_for_working_scans(tmp_path, monkeypatch):
     """/run is tmpfs, but a drive mounted under /run/media/<user>/ is a real drive."""
     run, drive = tmp_path / "run", tmp_path / "run" / "media" / "me" / "USB"
     (drive / "slides").mkdir(parents=True)
-    table = f"tmpfs {run} tmpfs rw 0 0\n/dev/sdb1 {drive} vfat rw 0 0"
-    monkeypatch.setattr(places, "mounts", lambda: table)
-    assert place_problem(drive / "slides", None, "rome") == ""  # the default working place
+    _real_place_check(monkeypatch, f"tmpfs {run} tmpfs rw 0 0\n/dev/sdb1 {drive} vfat rw 0 0")
+    assert place_problem(drive / "slides", None, "rome") == ""  # the app's own work area
     assert place_problem(drive / "slides", drive / "scans", "rome") == ""
+    assert "lost at restart" in place_problem(drive / "slides", run / "scans", "rome")
+
+
+def test_a_work_area_lost_at_restart_is_refused(tmp_path, monkeypatch):
+    base = _library(tmp_path)
+    monkeypatch.setattr(work_area, "place_problem", lambda path: f"{path} is kept in memory.")
+    problem = place_problem(base, tmp_path / "scans", "x")
+    assert "app's work area" in problem and "kept in memory" in problem
+    assert quick_batch.blocks(problem)
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")
@@ -286,7 +291,7 @@ def test_working_scans_where_nothing_can_be_written_are_refused(tmp_path):
         problem = place_problem(base, locked / "scans", "x")
     finally:
         locked.chmod(0o700)
-    assert "cannot be written" in problem and "Working scans in" in problem
+    assert "cannot be written" in problem and "permissions" in problem
 
 
 def test_an_existing_folder_note_asks_but_does_not_block(tmp_path):

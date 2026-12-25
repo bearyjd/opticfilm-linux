@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from opticfilm_linux.app import quick_batch
+from opticfilm_linux.app import work_area as work_places
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
 from opticfilm_linux.app.prefs import remember_writable
@@ -44,9 +45,8 @@ def _check_destination(directory: Path, export_dir: str, auto_export: bool) -> N
         check_export_directory(directory, Path(export_dir))
 
 
-def _checked(date, description, directory: Path, export_dir: str, auto_export: bool, library=None):
+def _checked(date, description, directory: Path, export_dir: str, auto_export: bool):
     """The date and description as they will be stored; refuses a destination that cannot work."""
-    _check_library(library, directory)
     meta = checked_meta(date, description)
     _check_destination(directory, export_dir, auto_export)
     return meta
@@ -59,6 +59,31 @@ def _check_library(library: Path | None, directory: Path) -> None:
         problem = quick_batch.place_problem(library, directory.parent, directory.name)
         if problem:
             raise BatchError(problem)
+
+
+def _work_folder(directory: Path) -> Path:
+    """A free folder for ``directory`` in a work area that keeps its files across a restart."""
+    reason = work_places.place_problem(directory.parent)
+    if reason:
+        raise BatchError(reason)
+    return work_places.batch_folder(directory.parent, directory.name)
+
+
+def _target(directory: Path, library: Path | None, work_area: bool) -> Path:
+    """Where the batch goes, after the checks that must be made again at create."""
+    _check_library(library, directory)
+    return _work_folder(directory) if work_area else directory
+
+
+def _layout(collection: str, box: int, section: str, section_size: int, work_area: bool) -> dict:
+    """The filing fields of a new batch, and whether it lives in the work area."""
+    return {
+        "collection": collection,
+        "box": box,
+        "section": section,
+        "section_size": section_size,
+        "work_area": work_area,
+    }
 
 
 class LifecycleCommands:
@@ -87,12 +112,12 @@ class LifecycleCommands:
         description: str = "",
         base: BatchDefaults | None = None,
         library: Path | None = None,  # the quick path's base directory: see _check_library
+        work_area: bool = False,  # ``directory`` names a batch in the app's work area: see _target
     ) -> int:
         def job() -> None:
-            when, text = _checked(date, description, directory, export_dir, auto_export, library)
-            layout = dict(
-                collection=collection, box=box, section=section, section_size=section_size
-            )
+            target = _target(directory, library, work_area)
+            when, text = _checked(date, description, directory, export_dir, auto_export)
+            layout = _layout(collection, box, section, section_size, work_area)
             defaults = _form_defaults(
                 base,
                 dpi=dpi,
@@ -107,7 +132,7 @@ class LifecycleCommands:
             )
             store = self._replace_batch(
                 lambda: BatchStore.create(
-                    directory, name, album, when, defaults, description=text, **layout
+                    target, name, album, when, defaults, description=text, **layout
                 )
             )
             self._commit_layout(store)

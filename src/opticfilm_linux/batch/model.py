@@ -212,6 +212,9 @@ class TrayRecord:
     evidence: ScanEvidence | None = None
     meta: MetaOverride = MetaOverride()
     skipped: tuple[int, ...] = ()  # holder openings not scanned on purpose, ascending
+    # The owner finished the collection with this tray in it: finishing is the approval to remove
+    # its working scans (batch/finish.py). Only ever set in a work-area batch.
+    finished: bool = False
     base_sweep: int = 1  # a later sweep replaced an earlier one: see ``rescan.needs_approval``
     before_rescan: TrayRecord | None = None  # until a re-scan is ready to review
 
@@ -318,10 +321,21 @@ class BatchManifest:
     section: str = "a"
     section_size: int = 140
     description: str = ""
+    # In the app's own work area: its working scans are removed when the owner finishes the
+    # collection (batch/finish.py). Such a batch is manifest version 2, which older app versions
+    # refuse to open instead of dropping these fields.
+    work_area: bool = False
+    finished: bool = False  # the owner ended the collection; it takes no new scan
 
     def __post_init__(self) -> None:
         if type(self.first_tray_released) is not bool:
             raise ValueError("first_tray_released must be a boolean")
+        if type(self.work_area) is not bool or type(self.finished) is not bool:
+            raise ValueError("work_area and finished must be booleans")
+        if self.finished and not self.work_area:
+            raise ValueError("only a work-area batch can be finished")
+        if not self.finished and any(t.finished for t in self.trays):
+            raise ValueError("a tray is finished only with its whole collection")
         object.__setattr__(
             self, "collection", _check_location(self.collection, self.box, self.section)
         )

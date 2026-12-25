@@ -12,6 +12,7 @@ from enum import Enum
 
 from opticfilm_linux.app.holder import NEXT_STRIP_OFF
 from opticfilm_linux.app.state import AppState
+from opticfilm_linux.batch.finish import FINISHED
 from opticfilm_linux.scanner.base import ScannerStatus
 
 
@@ -66,6 +67,8 @@ def _busy_reason(state: AppState) -> str | None:
 
 
 def _scan_reason(state: AppState) -> str:
+    if state.finished:
+        return FINISHED
     if state.can_confirm_holder_latched:
         return "Confirm the holder is latched before scanning"
     if state.scanner is not ScannerStatus.READY:

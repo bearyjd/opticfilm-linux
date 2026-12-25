@@ -1,15 +1,17 @@
 """The new-batch form's quick path in the window: a base directory picked once and one
-description that names the collection folder (see ``app/quick_batch.py``).
+description that names the collection folder (see ``app/quick_batch.py``). Working scans go to
+the app's own work area (``app/work_area.py``), which the form shows but never asks for.
 
-Everything here is pure except the folder note, which a ``DestinationCheck`` asks on a worker.
-Demo mode has no base directory: its fake scans must never land in the owner's library.
+Everything here is pure except the folder note and the work area's size, which a
+``DestinationCheck`` asks on a worker. Demo mode has no base directory: its fake scans must never
+land in the owner's library.
 """
 
 from pathlib import Path
 
 from PySide6.QtCore import Property, QUrl, Signal, Slot
 
-from opticfilm_linux.app import quick_batch
+from opticfilm_linux.app import quick_batch, work_area
 from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
 from opticfilm_linux.batch.folder_name import folder_name
@@ -24,6 +26,14 @@ def _local(url: str) -> Path | None:
     return Path(path) if path else None
 
 
+def _work_area_text(root: Path) -> str:
+    """The work area's size, or why it cannot be used; reads the disk, so run it on a worker."""
+    problem = work_area.place_problem(root)
+    if problem:
+        return problem
+    return work_area.size_text(work_area.folder_size(root)) if root.exists() else "empty"
+
+
 def _url(path: Path | None) -> str:
     return QUrl.fromLocalFile(str(path)).toString() if path is not None else ""
 
@@ -33,29 +43,23 @@ class QuickBridge(SwitchBridge):
 
     placesChanged = Signal()  # noqa: N815
     collectionFolderNoteChanged = Signal()  # noqa: N815
+    workAreaSizeChanged = Signal()  # noqa: N815
 
-    def _remembered(self) -> tuple[Path | None, Path | None, bool]:
+    def _remembered(self) -> tuple[Path | None, bool]:
         if self._demo_dpi:
-            return None, None, False
+            return None, False
         return quick_batch.remembered_places(self._prefs)
 
     libraryFolder = Property(  # noqa: N815
         str, lambda self: _url(self._remembered()[0]), notify=placesChanged
     )
-    workFolder = Property(  # noqa: N815
-        str,
-        lambda self: _url(
-            self._remembered()[1]
-            or (quick_batch.default_work_folder(b) if (b := self._remembered()[0]) else None)
-        ),
-        notify=placesChanged,
-    )
-    # The working-scans place the owner chose, "" while it follows the base directory
-    chosenWorkFolder = Property(  # noqa: N815
-        str, lambda self: _url(self._remembered()[1]), notify=placesChanged
+    # The app's work area: chosen by the app, shown under More options, never asked for
+    workFolder = Property(str, lambda self: str(work_area.app_work_root()), constant=True)  # noqa: N815
+    workAreaSize = Property(  # noqa: N815
+        str, lambda self: self._work_size.problem, notify=workAreaSizeChanged
     )
     boxFoldersDefault = Property(  # noqa: N815
-        bool, lambda self: self._remembered()[2], notify=placesChanged
+        bool, lambda self: self._remembered()[1], notify=placesChanged
     )
     collectionFolderNote = Property(  # noqa: N815
         str, lambda self: self._folder_check.problem, notify=collectionFolderNoteChanged
@@ -71,17 +75,25 @@ class QuickBridge(SwitchBridge):
             self, probe=quick_batch.collection_folder_note, pending=CHECKING
         )
         self._folder_check.changed.connect(self.collectionFolderNoteChanged)
+        self._work_size = DestinationCheck(self, probe=_work_area_text, pending="Measuring…")
+        self._work_size.changed.connect(self.workAreaSizeChanged)
 
     def _close_quick_checks(self) -> None:
         self._folder_check.close()
+        self._work_size.close()
 
-    @Slot(str, str, bool)
-    def rememberPlaces(self, library_url: str, work_url: str, box_folders: bool) -> None:  # noqa: N802
-        """The base directory, working-scans place and box-folder choice, kept for next time."""
+    @Slot()
+    def measureWorkArea(self) -> None:  # noqa: N802
+        """How much the work area holds; arrives in ``workAreaSize``."""
+        self._work_size.request(work_area.app_work_root())
+
+    @Slot(str, bool)
+    def rememberPlaces(self, library_url: str, box_folders: bool) -> None:  # noqa: N802
+        """The base directory and box-folder choice, kept for next time."""
         base = _local(library_url)
         if self._demo_dpi or base is None:
             return
-        quick_batch.remember_places(self._prefs, base, _local(work_url), box_folders=box_folders)
+        quick_batch.remember_places(self._prefs, base, box_folders=box_folders)
         self.placesChanged.emit()
 
     @Slot(str, result=str)
@@ -89,11 +101,11 @@ class QuickBridge(SwitchBridge):
         """The collection folder proposed from the description; a pure guess."""
         return folder_name(text)
 
-    @Slot(str, str, str, bool, result="QVariantMap")
-    def planBatch(self, library_url: str, work_url: str, folder: str, box_folders: bool) -> dict:  # noqa: N802
+    @Slot(str, str, bool, result="QVariantMap")
+    def planBatch(self, library_url: str, folder: str, box_folders: bool) -> dict:  # noqa: N802
         """Where a create would put things; pure, no file access."""
         plan = quick_batch.plan_batch(
-            _local(library_url), _local(work_url), folder, box_folders=box_folders
+            _local(library_url), work_area.app_work_root(), folder, box_folders=box_folders
         )
         batch = plan.batch_dir
         return {
@@ -111,7 +123,9 @@ class QuickBridge(SwitchBridge):
         }
 
     @Slot(str, str, str)
-    def checkCollectionFolder(self, library_url: str, work_url: str, folder: str) -> None:  # noqa: N802
-        """What is already at the collection folder, or why the base, the folder or the working
-        scans' place cannot be used; arrives in ``collectionFolderNote``."""
-        self._folder_check.request(_local(library_url), folder, _local(work_url))
+    def checkCollectionFolder(self, library_url: str, work_path: str, folder: str) -> None:  # noqa: N802
+        """What is already at the collection folder, or why the base, the folder or the work area
+        cannot be used; arrives in ``collectionFolderNote``. ``work_path`` is ``workFolder``."""
+        self._folder_check.request(
+            _local(library_url), folder, Path(work_path) if work_path else None
+        )

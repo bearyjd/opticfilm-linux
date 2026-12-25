@@ -9,6 +9,13 @@ def isolated_scanner_paths(tmp_path, monkeypatch):
     """Keep scanner locks, logs and scan scratch files out of the real home folder."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    # The app's work area: in the test's own folder, never the real home folder. The test folder
+    # is under /tmp, which the app rightly refuses; tests about that refusal call
+    # work_area.unsafe_reason or restore place_problem themselves.
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    from opticfilm_linux.app import work_area
+
+    monkeypatch.setattr(work_area, "place_problem", lambda path: "")
 
 
 @pytest.fixture

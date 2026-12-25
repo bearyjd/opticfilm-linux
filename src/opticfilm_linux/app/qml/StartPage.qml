@@ -37,7 +37,7 @@ Kirigami.ScrollablePage {
     readonly property bool filingShown: !quick || boxFoldersBox.checked
     // Where a create would put things; pure, the bridge reads no disk for it. Always a full map:
     // without a base directory every path is "" and the problem says so
-    readonly property var plan: bridge.planBatch(libraryFolder.toString(), bridge.workFolder, nameField.text, boxFoldersBox.checked)
+    readonly property var plan: bridge.planBatch(libraryFolder.toString(), nameField.text, boxFoldersBox.checked)
     // The batch folder's parent and the export folder a create uses, on either path
     readonly property string batchParent: quick ? plan.batchParentUrl : parentFolder.toString()
     readonly property string exportTarget: quick ? plan.exportUrl : exportFolder.toString()
@@ -169,7 +169,8 @@ Kirigami.ScrollablePage {
             prefilled = true;
     }
     onAutomaticExportInputsChanged: bridge.checkAutomaticExport(...automaticExportInputs)
-    readonly property var batchNameInputs: [batchParent, nameField.text]
+    // A quick create picks a free folder in the work area itself, so no name is ever taken there
+    readonly property var batchNameInputs: [quick ? "" : batchParent, nameField.text]
     onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
         exportFolder = switching ? carry.exportFolder : bridge.lastExportFolder;
@@ -208,14 +209,9 @@ Kirigami.ScrollablePage {
         id: libraryDialog
         title: qsTr("Choose the base directory your collections go in")
         onAccepted: {
-            bridge.rememberPlaces(selectedFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked);
+            bridge.rememberPlaces(selectedFolder.toString(), boxFoldersBox.checked);
             knowField.forceActiveFocus();
         }
-    }
-    FolderDialog {
-        id: workDialog
-        title: qsTr("Choose where working scans go")
-        onAccepted: bridge.rememberPlaces(page.libraryFolder.toString(), selectedFolder.toString(), boxFoldersBox.checked)
     }
     FolderDialog {
         id: exportFolderDialog
@@ -415,23 +411,19 @@ Kirigami.ScrollablePage {
                     objectName: "newBatchMoreOptions"
                     visible: page.quick
                     text: qsTr("More options")
+                    onCheckedChanged: if (checked) bridge.measureWorkArea()
                 }
-                RowLayout {
+                QQC2.Label {
                     objectName: "newBatchWorkFolder"
                     visible: page.quick && moreOptionsBox.checked
-                    Kirigami.FormData.label: qsTr("Working scans in:")
-                    QQC2.Label {
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
-                        text: page.shownPath(bridge.workFolder)
-                        elide: Text.ElideMiddle
-                        Layout.maximumWidth: Theme.gu * 24
-                    }
-                    PillButton {
-                        text: qsTr("Change…")
-                        icon.name: "folder-open"
-                        onClicked: workDialog.open()
-                    }
+                    Kirigami.FormData.label: qsTr("Work area:")
+                    // chosen by the app; removed per collection when the owner finishes it
+                    text: qsTr("%1 (%2). Working scans are removed when you finish the collection.").arg(bridge.workFolder).arg(bridge.workAreaSize)
+                    textFormat: Text.PlainText
+                    color: Theme.muted
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WrapAnywhere
+                    Layout.maximumWidth: Theme.gu * 28
                 }
                 QQC2.CheckBox {
                     id: boxFoldersBox
@@ -603,7 +595,7 @@ Kirigami.ScrollablePage {
                     color: Theme.text
                     font.pixelSize: Theme.fontBody
                     visible: page.showAll && autoExportSwitch.checked
-                    text: keepRawBox.checked ? qsTr("Raw scans are kept after automatic export.") : qsTr("Raw data is kept until you check and free the first tray. Later trays are freed after verification.")
+                    text: keepRawBox.checked ? qsTr("Raw scans are kept after automatic export.") : page.quick ? qsTr("Working scans are kept until you finish the collection.") : qsTr("Raw data is kept until you check and free the first tray. Later trays are freed after verification.")
                     wrapMode: Text.Wrap
                     Layout.maximumWidth: Theme.gu * 28
                 }
@@ -612,7 +604,8 @@ Kirigami.ScrollablePage {
                     objectName: "newBatchKeepRaw"
                     visible: page.showAll
                     text: qsTr("Keep raw scans after export")
-                    checked: bridge.defaultKeepRaw
+                    // the quick path's work area is cleaned on Finish, so it keeps nothing unless asked
+                    checked: page.quick ? false : bridge.defaultKeepRaw
                     Component.onCompleted: if (page.switching) checked = page.carry.keepRaw
                 }
                 QQC2.Label {
@@ -719,7 +712,7 @@ Kirigami.ScrollablePage {
                         if (page.scanOnCreate)
                             bridge.armSwitchScan();
                         if (page.quick)
-                            bridge.rememberPlaces(page.libraryFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked);
+                            bridge.rememberPlaces(page.libraryFolder.toString(), boxFoldersBox.checked);
                         // a hidden field sends its default, never a value left from an earlier batch
                         // hidden slot rows do not count: the owner said all slots are loaded alike
                         const slots = slotsBox.checked ? [slot1, slot2, slot3, slot4] : [];
