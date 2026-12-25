@@ -147,6 +147,13 @@ def parse_doctor(text: str) -> ScannerStatus:
     return ScannerStatus.READY if loaded else ScannerStatus.NOT_READY
 
 
+def parse_doctor_cold(text: str) -> bool | None:
+    """True when the report shows a scanner just switched on (register 0x01 reads 0x00, never
+    homed), False for any other engine state, None when the report holds no register."""
+    code = _register(text)
+    return None if code is None else code == 0x00
+
+
 def parse_doctor_button(text: str) -> bool:
     """True when the ``== Button ==`` section of the ``doctor`` report says ``eject``.
 
@@ -764,7 +771,9 @@ class DriverScanner:
                 return StatusReading(ScannerStatus.ERROR)  # only a power cycle recovers it
         if status not in BUTTON_STATUSES:
             return StatusReading(status)  # a press seen with anything else going on is not acted on
-        return StatusReading(status, parse_doctor_button(result.output))
+        return StatusReading(
+            status, parse_doctor_button(result.output), cold=parse_doctor_cold(result.output)
+        )
 
     def _keep_doctor_failure(self, output: str) -> None:
         """Evidence for a lost scanner: the last failed status output, in one file that is

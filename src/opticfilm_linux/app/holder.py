@@ -51,6 +51,10 @@ AUTO_CUT_OFF = (
 NO_HOLDER_CONTROL = "this scanner cannot move the holder"
 STATUS_REFUSED = "Nothing moved. {}"
 DRIVER_ERROR = "the scanner driver ended the scan with an error. Check the slides"
+COLD = (
+    "The scanner was just switched on, so this holder needs First load. Load next holder works "
+    "once the scanner has been set up."
+)
 NEXT_STRIP_OFF = (
     "Load next holder is switched off by OPTICFILM_NEXT_STRIP. "
     'Follow "How to load the scanner" instead.'
@@ -64,12 +68,21 @@ class HolderCommands:
     def next_strip_enabled(self) -> bool:
         return self._next_strip
 
+    def _scanner_cold(self) -> bool | None:
+        """The last status answer's word on a just-switched-on scanner; None: it did not say."""
+        session = self._session
+        poller = session.poller if session is not None else None
+        return poller.peek_cold() if poller is not None else None
+
     def eject_holder(self) -> None:
         self._move_holder("eject", lambda holder: holder.eject(), "Could not eject the holder")
 
     def load_next_holder(self) -> None:
         if not self._next_strip:
             self._set(_banner=Banner(NEXT_STRIP_OFF))
+            return
+        if self._scanner_cold() is True:
+            self._set(_banner=Banner(COLD))
             return
         self._move_holder(
             "load", lambda holder: holder.load_next_strip(), "Could not load the next holder"

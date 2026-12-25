@@ -1,6 +1,6 @@
 """The scanner interface the rest of the program depends on."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
@@ -44,6 +44,9 @@ class StatusReading:
 
     status: ScannerStatus
     eject_pressed: bool | None = None
+    # True: just switched on (only First load can load it); False: set up, the quick load will
+    # do; None: the answer did not say. Extra information, not part of a reading's identity.
+    cold: bool | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

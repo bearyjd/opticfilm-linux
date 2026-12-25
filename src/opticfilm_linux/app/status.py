@@ -41,6 +41,7 @@ class StatusPoller:
         self._on_problem = on_problem
         self._lock = threading.Lock()
         self._status = ScannerStatus.UNKNOWN
+        self._cold: bool | None = None  # from the same answer as _status
         self._started: float | None = None  # set while a request is out
         self._reported_error = False
         self._closed = False
@@ -88,6 +89,11 @@ class StatusPoller:
             return ScannerStatus.ERROR
         return self._status
 
+    def peek_cold(self) -> bool | None:
+        """Whether the last answer showed a scanner just switched on; None when it did not say.
+        Lock-free like ``peek``, for a caller holding the controller's lock."""
+        return self._cold
+
     def snapshot(self) -> tuple[ScannerStatus, int]:
         """Cached status and the generation of the request that observed it."""
         with self._lock:
@@ -101,10 +107,11 @@ class StatusPoller:
 
     def _ask(self) -> None:
         pressed: bool | None = None
+        cold: bool | None = None
         try:
             ask = getattr(self._scanner, "status_reading", None)
             reading = ask() if callable(ask) else StatusReading(self._scanner.status())
-            status, problem = reading.status, None
+            status, problem, cold = reading.status, None, reading.cold
             if status in BUTTON_STATUSES:  # a press beside any other status is not acted on
                 pressed = reading.eject_pressed
         except Exception as exc:  # the backend may raise anything; show it, keep polling
@@ -112,7 +119,7 @@ class StatusPoller:
         self._tell_reading(status)  # before it shows: no later answer can be seen ahead of it
         with self._lock:
             self._status_sequence = self._request_sequence
-            self._status, self._started = status, None
+            self._status, self._cold, self._started = status, cold, None
             self._idle.set()
             if pressed is not None and self._button is not None and pressed and not self._button:
                 self._press_at = self._clock()
