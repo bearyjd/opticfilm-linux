@@ -2,21 +2,28 @@
 
 import errno
 import hashlib
+import logging
 import os
 import re
+import secrets
+import shutil
+import stat
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache
 from math import floor
 from pathlib import Path
-from typing import BinaryIO, Literal
+from typing import BinaryIO, Literal, TypeVar
 
 import numpy as np
 import tifffile
 from PIL import Image, ImageCms
 
 from opticfilm_linux.provenance import XMP_HEADER, JpegMetadata
+
+log = logging.getLogger(__name__)
 
 Format = Literal["tiff16", "png8", "jpeg"]
 JpegSize = Literal["full", "3600"]
@@ -340,43 +347,172 @@ def _write_claimed_slide(
         raise
 
 
-def write_slide(
-    rgb: np.ndarray,
-    spec: OutputSpec,
-    *,
-    on_written: Callable[[Path, str], None] | None = None,
-) -> Path:
-    """Write ``rgb`` under the next free sequence number; never overwrites an existing file."""
+T = TypeVar("T")
+CLAIM_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+STAGED_PREFIX = ".opticfilm-staged-"
+STAGED_MAX_AGE_S = 60.0  # older staged files were left by a crash; newer ones may be in use
+# How a file system says it has no hard links (FAT, exFAT, some network and FUSE mounts)
+_NO_HARD_LINKS = frozenset(
+    {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EMLINK, errno.ENOSYS}
+)
+
+
+def _extension(spec: OutputSpec, rgb: np.ndarray) -> str:
     extension = EXTENSIONS.get(spec.fmt)
     if extension is None:
         raise ValueError(f"unknown output format {spec.fmt!r}; use one of {sorted(EXTENSIONS)}")
     if spec.fmt == "jpeg" and spec.scan_dpi is not None:
         jpeg_geometry(rgb.shape[1], rgb.shape[0], spec.scan_dpi, spec.jpeg_size)
+    return extension
+
+
+def _claim_numbered(
+    parent: int, spec: OutputSpec, extension: str, claim: Callable[[str], T]
+) -> tuple[str, T]:
+    """Claim the next free numbered name with ``claim``, which raises FileExistsError if taken."""
     prefix = _prefix(spec) if spec.position is None else ""
+    sequence = _next_sequence(parent, prefix) if spec.position is None else spec.position
+    while True:
+        if spec.position is not None and sequence > 999:
+            raise ValueError(
+                "No free position filename remains below 999; choose a different export folder."
+            )
+        width = 4 if spec.position is None else 3
+        name = f"{prefix}{sequence:0{width}d}.{extension}"
+        try:
+            return name, claim(name)
+        except FileExistsError:
+            sequence += spec.sequence_stride
+
+
+def _sweep_staged(parent: int) -> None:
+    """Remove staged files a crash left in this folder: exactly our prefix, regular files,
+    older than a minute. Never fails an export."""
+    now = time.time()
+    try:
+        names = [n for n in os.listdir(parent) if n.startswith(STAGED_PREFIX)]
+    except OSError:
+        return
+    for name in names:
+        try:
+            status = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if stat.S_ISREG(status.st_mode) and now - status.st_mtime > STAGED_MAX_AGE_S:
+                os.unlink(name, dir_fd=parent)
+        except OSError as exc:
+            log.warning("could not remove the stale staged export %s: %s", name, exc)
+
+
+def _claim_staged(parent: int, extension: str) -> tuple[str, int]:
+    _sweep_staged(parent)
+    while True:
+        name = f"{STAGED_PREFIX}{secrets.token_hex(8)}.{extension}"
+        try:
+            return name, os.open(name, CLAIM_FLAGS, 0o666, dir_fd=parent)
+        except FileExistsError:
+            continue
+
+
+def write_slide(
+    rgb: np.ndarray,
+    spec: OutputSpec,
+    *,
+    on_written: Callable[[Path, str], None] | None = None,
+    staged: bool = False,
+) -> Path:
+    """Write ``rgb`` under the next free sequence number; never overwrites an existing file.
+
+    ``staged`` writes a hidden file in the same folder instead; ``publish_staged`` later gives
+    it its number, or ``discard_export`` removes it, so an unrecorded render leaves no file.
+    """
+    extension = _extension(spec, rgb)
     with _directory_fd(
         spec.directory,
         create=True,
         require_sync=spec.require_directory_sync,
         trusted_above=spec.export_root,
     ) as parent:
-        sequence = _next_sequence(parent, prefix) if spec.position is None else spec.position
-        while True:
-            if spec.position is not None and sequence > 999:
-                raise ValueError(
-                    "No free position filename remains below 999; choose a different export folder."
-                )
-            width = 4 if spec.position is None else 3
-            name = f"{prefix}{sequence:0{width}d}.{extension}"
-            path = spec.directory / name
-            try:
-                descriptor = os.open(
-                    name,
-                    os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    0o666,
-                    dir_fd=parent,
-                )
-            except FileExistsError:
-                sequence += spec.sequence_stride
-                continue
-            _write_claimed_slide(rgb, spec, parent, path, descriptor, on_written)
-            return path
+        if staged:
+            name, descriptor = _claim_staged(parent, extension)
+        else:
+            name, descriptor = _claim_numbered(
+                parent, spec, extension, lambda n: os.open(n, CLAIM_FLAGS, 0o666, dir_fd=parent)
+            )
+        path = spec.directory / name
+        _write_claimed_slide(rgb, spec, parent, path, descriptor, on_written)
+        return path
+
+
+def _staged_parent(staged: Path, spec: OutputSpec):
+    if Path(os.path.abspath(staged.parent)) != Path(os.path.abspath(spec.directory)):
+        raise ValueError("a staged export must be in its export folder")
+    return _directory_fd(
+        spec.directory,
+        create=False,
+        require_sync=spec.require_directory_sync,
+        trusted_above=spec.export_root,
+    )
+
+
+def publish_staged(staged: Path, spec: OutputSpec) -> Path:
+    """Give a staged export the next free numbered name, without overwriting, durably."""
+    if not staged.name.startswith(STAGED_PREFIX):
+        raise ValueError(f"{staged.name} is not a staged export")
+    extension = staged.suffix.removeprefix(".")
+    with _staged_parent(staged, spec) as parent:
+        name, _ = _claim_numbered(
+            parent, spec, extension, lambda n: _link_or_copy(staged.name, n, parent)
+        )
+        try:
+            os.unlink(staged.name, dir_fd=parent)
+            _sync_directories(
+                spec.directory,
+                Path(spec.directory.absolute().anchor)
+                if spec.require_directory_sync
+                else spec.export_root,
+                required=spec.require_directory_sync,
+                trusted_above=spec.export_root,
+            )
+        except BaseException:
+            os.unlink(name, dir_fd=parent)
+            raise
+        return spec.directory / name
+
+
+def _link_or_copy(staged: str, name: str, parent: int) -> None:
+    """Give ``staged`` the free name ``name``; raises FileExistsError when it is taken.
+
+    A hard link where the file system has them; elsewhere (FAT, exFAT) the name is claimed
+    exclusively and the bytes copied and synced. Either way nothing is ever overwritten."""
+    try:
+        os.link(staged, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+        return
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno not in _NO_HARD_LINKS:
+            raise
+    target = os.open(name, CLAIM_FLAGS, 0o666, dir_fd=parent)  # FileExistsError when taken
+    try:
+        source = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        with os.fdopen(source, "rb") as reader, os.fdopen(target, "wb") as writer:
+            target = -1  # closed with the writer from here on
+            shutil.copyfileobj(reader, writer, 1024 * 1024)
+            writer.flush()
+            os.fsync(writer.fileno())
+    except BaseException:
+        if target >= 0:
+            os.close(target)
+        os.unlink(name, dir_fd=parent)  # the name this call just claimed, never another
+        raise
+
+
+def discard_export(path: Path, spec: OutputSpec, *, published: bool = False) -> None:
+    """Remove a staged export, or (``published``) the numbered one this export just made and
+    could not record; a file already gone is fine. Any other file is refused."""
+    if not (published or path.name.startswith(STAGED_PREFIX)):
+        raise ValueError(f"{path.name} is not a staged export")
+    with _staged_parent(path, spec) as parent:
+        try:
+            os.unlink(path.name, dir_fd=parent)
+        except FileNotFoundError:
+            pass
