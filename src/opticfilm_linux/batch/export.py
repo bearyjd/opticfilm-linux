@@ -122,6 +122,7 @@ class ExportProgress:
 class ExportResult:
     written: tuple[Path, ...]
     cancelled: bool = False
+    refused: tuple[SlideKey, ...] = ()  # rendered or due, but an edit made the render stale
 
 
 @dataclass(frozen=True)
@@ -155,11 +156,11 @@ def _mark_exported(
     *,
     record: ExportRecord | None = None,
     dry_run: bool = False,
+    on_marking: Callable[[], None] | None = None,
 ) -> Literal["marked", "stale_slide", "stale_tray"]:
     """Attach a receipt only while the slide is accepted and its render inputs still match.
 
-    ``dry_run`` only reports what marking would do now, changing nothing.
-    """
+    ``dry_run`` changes nothing; ``on_marking`` runs once the receipt may reach the disk."""
     outcome: Literal["marked", "stale_slide", "stale_tray"] = "stale_tray"
 
     def change(manifest: BatchManifest) -> BatchManifest:
@@ -184,7 +185,11 @@ def _mark_exported(
                     slides.append(s)
                 tray = dataclasses.replace(tray, slides=tuple(slides))
             trays.append(tray)
-        return manifest if dry_run else dataclasses.replace(manifest, trays=tuple(trays))
+        if dry_run:
+            return manifest
+        if outcome == "marked" and on_marking is not None:
+            on_marking()
+        return dataclasses.replace(manifest, trays=tuple(trays))
 
     store.update(change)
     return outcome
@@ -351,15 +356,13 @@ def _record_export(
         defaults,
     )
     published: list[Path] = []
-    marking = False
+    marking: list[bool] = []  # set once the receipt may be written: a failure then keeps the file
     try:
-        outcome = mark(dry_run=True)
+        outcome = mark(dry_run=True)  # never number a render that is already stale
         if outcome == "marked":
             receipt = publish()
             published.append(Path(receipt.export_path))
-            marking = True  # from here a failure may come after the receipt reached the disk
-            outcome = mark(record=receipt)
-            marking = False
+            outcome = mark(record=receipt, on_marking=lambda: marking.append(True))
         if outcome != "marked":
             for final in published:  # went stale after numbering: no unrecorded file stays
                 discard_export(final, spec, published=True)
@@ -381,8 +384,11 @@ def _export_tray(
     report: Callable[[Path], None],
     cancel: threading.Event | None,
     keys: frozenset[SlideKey] | None,
+    refuse: Callable[[SlideKey], None] = lambda _key: None,
 ) -> bool:
-    """Write a tray's pending slides; returns False if cancelled before finishing."""
+    """Write a tray's pending slides; returns False if cancelled before finishing.
+
+    ``refuse`` hears of each slide not exported because an edit made its render stale."""
     pending = _pending_slides(tray, keys)
     if not pending:
         return True
@@ -399,7 +405,7 @@ def _export_tray(
     sweep = load_sweep(store.sweep_dir(tray.number, tray.sweep_version))
     spec = dataclasses.replace(spec, scan_dpi=sweep.dpi)
     slides = require_scanned(split_positions(sweep), tray.number, (r.position for r in pending))
-    for record in pending:
+    for index, record in enumerate(pending):
         if cancel is not None and cancel.is_set():
             return False
         slide_spec = _slide_spec(manifest, tray, record, spec)
@@ -410,8 +416,12 @@ def _export_tray(
         outcome, path = _record_export(store, tray, record, defaults, staged)
         if path is not None:
             report(path)
-        if outcome == "stale_tray":
-            return True  # re-scanned, mode or orientation changed: the next export redoes it
+        if outcome == "stale_tray":  # re-scanned, mode or orientation changed: redo it all
+            for left in pending[index:]:
+                refuse((tray.number, left.position))
+            return True
+        if outcome == "stale_slide":
+            refuse((tray.number, record.position))
     return True
 
 
@@ -438,6 +448,7 @@ def export_batch(
     exportable = [t for t in manifest.trays if t.stage in (TrayStage.REVIEW, TrayStage.EXPORTED)]
     total = sum(len(_pending_slides(t, keys)) for t in exportable)
     written: list[Path] = []
+    refused: list[SlideKey] = []
 
     def report(path: Path | None) -> None:
         if path is not None:
@@ -447,11 +458,11 @@ def export_batch(
 
     report(None)
     for tray in exportable:
-        finished = _export_tray(store, tray, spec, report, cancel, keys)
+        finished = _export_tray(store, tray, spec, report, cancel, keys, refused.append)
         _finish_tray_if_done(store, tray.number)
         if not finished:
-            return ExportResult(written=tuple(written), cancelled=True)
-    return ExportResult(written=tuple(written))
+            return ExportResult(tuple(written), cancelled=True, refused=tuple(refused))
+    return ExportResult(tuple(written), refused=tuple(refused))
 
 
 MIN_JPEG_BYTES = 512

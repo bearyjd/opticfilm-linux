@@ -14,7 +14,7 @@ from opticfilm_linux import output
 from opticfilm_linux.app import auto as automatic
 from opticfilm_linux.batch import export as exports
 from opticfilm_linux.batch.model import SlideSettings, SlideStatus
-from opticfilm_linux.batch.review import apply_slide_settings
+from opticfilm_linux.batch.review import apply_slide_settings, set_slide_status
 from test_app_auto import pipeline
 
 pytest_plugins = ("test_app_auto",)
@@ -363,3 +363,237 @@ def test_a_tray_waiting_for_edits_says_why(store):
     auto.run(1)
     tray = auto._tray(1)
     assert tray.auto == "pending" and tray.auto_error == automatic.WAITING_FOR_PREVIEWS
+
+
+# --- second review: turned and turned back, and the guards each have a test ---
+
+
+def _accept_all(store, number=1):
+    accepted = (dataclasses.replace(s, status=SlideStatus.ACCEPTED) for s in _slides(store, number))
+    store.update_tray(number, slides=tuple(accepted))
+
+
+def test_a_slide_turned_and_turned_back_during_another_render_goes_pending(store, monkeypatch):
+    """A-B-A: the settings match again at the end, but slide 1's render was refused as stale."""
+
+    def turn_and_turn_back(count, _position):
+        if count == 1:  # slide 1 renders unturned while the owner turns it
+            apply_slide_settings(store, 1, 1, SlideSettings(rotation=180))
+            _previews_refreshed(store, 1)
+        if count == 2:  # and turns it back while slide 2 renders
+            apply_slide_settings(store, 1, 1, SlideSettings(rotation=0))
+            _previews_refreshed(store, 1)
+
+    _rotating_render(monkeypatch, turn_and_turn_back)
+    _stay_verified(monkeypatch)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "pending" and not tray.auto_failed, tray.auto_error
+    assert not tray.slides[0].exported
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "verified", tray.auto_error
+    assert all(s.exported for s in tray.slides)
+    assert set(_entries(store)) == _receipted(store, 1)
+
+
+def test_a_slide_turned_with_its_preview_current_before_the_loop_ends_goes_pending(
+    store, monkeypatch
+):
+    """The preview is already redrawn when the loop ends: only the loop can send it back."""
+
+    def turn_and_redraw(count, _position):
+        if count == 1:
+            _turn(store, 1, 1)
+            _previews_refreshed(store, 1)
+
+    _rotating_render(monkeypatch, turn_and_redraw)
+    _stay_verified(monkeypatch)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "pending" and not tray.auto_failed, tray.auto_error
+    auto.run(1)
+    assert auto._tray(1).auto == "verified", auto._tray(1).auto_error
+
+
+def test_the_export_reports_the_slides_it_refused_as_stale(store, monkeypatch):
+    def turn_while_rendering(count, _position):
+        if count == 1:
+            _turn(store, 1, 1)
+
+    _rotating_render(monkeypatch, turn_while_rendering)
+    _accept_all(store)
+    result = exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1), (1, 2)}))
+    assert result.refused == ((1, 1),)
+    assert len(result.written) == 1
+
+
+def test_a_stale_render_is_never_given_a_number(store, monkeypatch):
+    """The currency check runs before numbering: a stale render never shows up numbered."""
+    real = exports.publish_staged
+    numbered = []
+
+    def publish(staged, spec):
+        numbered.append(spec.position)
+        return real(staged, spec)
+
+    def turn_while_rendering(count, _position):
+        if count == 1:
+            _turn(store, 1, 1)
+
+    monkeypatch.setattr(exports, "publish_staged", publish)
+    _rotating_render(monkeypatch, turn_while_rendering)
+    _accept_all(store)
+    exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1), (1, 2)}))
+    assert len(numbered) == 1  # slide 2 only
+    assert store.snapshot().trays[0].slides[1].exported
+
+
+@pytest.mark.parametrize("links", [True, False], ids=["hard-links", "no-hard-links"])
+def test_an_edit_between_numbering_and_marking_leaves_no_unrecorded_file(store, monkeypatch, links):
+    real = exports.publish_staged
+    turned = []
+
+    def publish_then_turn(staged, spec):
+        final = real(staged, spec)
+        if not turned:  # the owner turns the slide just after its file got its number
+            turned.append(final.name)
+            _turn(store, 1, 1)
+        return final
+
+    if not links:
+        monkeypatch.setattr(output.os, "link", _no_links)
+    monkeypatch.setattr(exports, "publish_staged", publish_then_turn)
+    _rotating_render(monkeypatch)
+    _stay_verified(monkeypatch)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    assert turned  # its name may be reused by the next slide, but only with a receipt
+    assert set(_entries(store)) == _receipted(store, 1)
+    assert auto._tray(1).auto == "pending", auto._tray(1).auto_error
+    _previews_refreshed(store, 1)
+    auto.run(1)
+    assert auto._tray(1).auto == "verified", auto._tray(1).auto_error
+    assert set(_entries(store)) == _receipted(store, 1)
+
+
+def test_a_drive_without_hard_links_never_overwrites_a_fixed_slide_number(tmp_path, monkeypatch):
+    """With fixed slide numbers the name is known in advance; on FAT the copy must not take it."""
+    monkeypatch.setattr(output.os, "link", _no_links)
+    album = tmp_path / "album"
+    album.mkdir()
+    (album / "001.jpg").write_bytes(b"someone else's file")
+    staged = album / f"{output.STAGED_PREFIX}abcdef.jpg"
+    staged.write_bytes(b"our render")
+    spec = output.OutputSpec(
+        album, "jpeg", require_directory_sync=False, position=1, sequence_stride=40
+    )
+    published = output.publish_staged(staged, spec)
+    assert published.name == "041.jpg" and published.read_bytes() == b"our render"
+    assert (album / "001.jpg").read_bytes() == b"someone else's file"
+    assert not staged.exists()
+
+
+def test_a_drive_without_hard_link_support_in_the_kernel_still_gets_its_exports(store, monkeypatch):
+    def unsupported(*_args, **_kwargs):
+        raise OSError(errno.ENOSYS, "Function not implemented")
+
+    monkeypatch.setattr(output.os, "link", unsupported)
+    _rotating_render(monkeypatch)
+    _accept_all(store)
+    exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1)}))
+    assert store.snapshot().trays[0].slides[0].exported
+    assert set(_entries(store)) == _receipted(store, 1)
+
+
+def test_an_error_before_the_receipt_is_written_removes_the_numbered_file(store, monkeypatch):
+    """The store refused before writing anything: no receipt can exist, so neither may the file."""
+    real_publish = exports.publish_staged
+    real_update = store.update
+    numbered = []
+
+    def publish(staged, spec):
+        final = real_publish(staged, spec)
+        numbered.append(final.name)
+        return final
+
+    def update(change):
+        if numbered:
+            raise OSError(errno.EIO, "the manifest could not be read")
+        return real_update(change)
+
+    monkeypatch.setattr(exports, "publish_staged", publish)
+    monkeypatch.setattr(store, "update", update)
+    _rotating_render(monkeypatch)
+    _accept_all(store)
+    with pytest.raises(OSError):
+        exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1)}))
+    assert numbered
+    assert _entries(store) == []
+
+
+def test_a_slide_left_unexported_with_unchanged_settings_fails_and_never_waits(store, monkeypatch):
+    """Only edited or refused slides are waited for; any other gap is a real failure."""
+    real = exports._pending_slides
+
+    def leave_out_slide_two(tray, keys=None):
+        return [s for s in real(tray, keys) if s.position != 2]
+
+    monkeypatch.setattr(exports, "_pending_slides", leave_out_slide_two)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "failed" and tray.auto_failed == (2,), tray.auto_error
+
+
+def test_a_numbered_name_is_synced_before_its_receipt_is_written(store, monkeypatch):
+    real_sync = output._sync_directories
+    real_mark = exports._mark_exported
+    events = []
+
+    def sync(*args, **kwargs):
+        events.append(("sync", sorted(n for n in _entries(store) if not n.startswith("."))))
+        return real_sync(*args, **kwargs)
+
+    def mark(*args, **kwargs):
+        if kwargs.get("record") is not None:
+            events.append(("mark", Path(kwargs["record"].export_path).name))
+        return real_mark(*args, **kwargs)
+
+    monkeypatch.setattr(output, "_sync_directories", sync)
+    monkeypatch.setattr(exports, "_mark_exported", mark)
+    _rotating_render(monkeypatch)
+    _accept_all(store)
+    exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1)}))
+    marked = events.index(("mark", "0001.jpg"))
+    assert ("sync", ["0001.jpg"]) in events[:marked]  # the new name is durable first
+
+
+def test_a_failed_render_of_a_slide_set_aside_meanwhile_is_not_a_failure(store, monkeypatch):
+    """The owner marks slide 1 for a look while its render fails: its status, not its settings,
+    changed, and it is no longer due for export."""
+    real_write = exports.write_slide
+    calls = []
+
+    def set_aside_then_fail(*args, **kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            set_slide_status(store, 1, 1, SlideStatus.NEEDS_LOOK)
+            raise OSError("render interrupted")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(exports, "write_slide", set_aside_then_fail)
+    _stay_verified(monkeypatch)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "blocked" and not tray.auto_failed, tray.auto_error
+    assert "excluded slides 1" in tray.auto_error  # the owner's decision, not a failure
+    assert set(_entries(store)) == _receipted(store, 1)

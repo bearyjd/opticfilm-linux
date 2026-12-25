@@ -344,7 +344,9 @@ CLAIM_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 STAGED_PREFIX = ".opticfilm-staged-"
 STAGED_MAX_AGE_S = 60.0  # older staged files were left by a crash; newer ones may be in use
 # How a file system says it has no hard links (FAT, exFAT, some network and FUSE mounts)
-_NO_HARD_LINKS = frozenset({errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EMLINK})
+_NO_HARD_LINKS = frozenset(
+    {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EMLINK, errno.ENOSYS}
+)
 
 
 def _extension(spec: OutputSpec, rgb: np.ndarray) -> str:
