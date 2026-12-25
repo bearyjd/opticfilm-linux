@@ -148,7 +148,7 @@ QQC2.ScrollView {
                 wrapMode: Text.Wrap
                 text: bridge.autoStatus
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "freeHeldRaw"
                 visible: bridge.heldTray > 0 && !bridge.readonly
                 text: qsTr("Approve settings and release raw cleanup")
@@ -166,7 +166,7 @@ QQC2.ScrollView {
                 id: emptyTextSlot
                 Layout.fillWidth: true
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "confirmEmptyFrames"
                 visible: bridge.emptyConfirmationTray > 0 && !bridge.readonly
                 text: qsTr("Review %1 empty frames in tray %2").arg(bridge.emptyConfirmationCount).arg(bridge.emptyConfirmationTray)
@@ -192,7 +192,7 @@ QQC2.ScrollView {
                 type: Kirigami.MessageType.Warning
                 text: qsTr("Holder latch is unknown. Reseat and latch the holder before scanning.")
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "confirmHolderLatched"
                 visible: bridge.canConfirmHolderLatched
                 text: qsTr("Confirm holder is seated and latched")
@@ -237,7 +237,7 @@ QQC2.ScrollView {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spacingSmall
-            QQC2.Button {
+            SoftButton {
                 objectName: "statusMore"
                 visible: area.hiddenEntryCount > 0
                 flat: true
@@ -296,7 +296,7 @@ QQC2.ScrollView {
                 Layout.fillWidth: true
                 spacing: Theme.spacingSmall
             }
-            QQC2.Button {
+            SoftButton {
                 id: loadHelpLink
                 objectName: "loadHelpLink"
                 visible: !bridge.readonly && bridge.scannerStatus === "not_ready"
@@ -305,7 +305,7 @@ QQC2.ScrollView {
                 icon.name: "help-contextual"
                 onClicked: area.loadHelp()
             }
-            QQC2.Button {
+            SoftButton {
                 id: confirmScannerButton
                 objectName: "confirmScannerButton"
                 visible: !bridge.readonly && bridge.scannerStatus === "interrupted"
@@ -321,7 +321,7 @@ QQC2.ScrollView {
                 visible: active
                 sourceComponent: ScanOpeningsSelector {}
             }
-            QQC2.Button {
+            SoftButton {
                 id: ejectButton
                 objectName: "ejectButton"
                 implicitHeight: Math.round(Theme.gu * 40 / 18)
@@ -345,7 +345,7 @@ QQC2.ScrollView {
                 HoverHandler {
                     id: loadNextHover
                 }
-                QQC2.Button {
+                SoftButton {
                     id: loadNextButton
 
                     objectName: "loadNextButton"
@@ -357,7 +357,7 @@ QQC2.ScrollView {
                     onClicked: bridge.loadNextHolder()
                 }
             }
-            QQC2.Button {
+            SoftButton {
                 id: loadAndScanButton
                 objectName: "loadAndScanButton"
                 // only with the Load & scan setting on (off by default); pressing it is the

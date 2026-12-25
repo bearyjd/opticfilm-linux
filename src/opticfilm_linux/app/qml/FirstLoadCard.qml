@@ -60,7 +60,7 @@ QQC2.Frame {
         Flow {
             Layout.fillWidth: true
             spacing: card.compact ? Kirigami.Units.smallSpacing : Kirigami.Units.largeSpacing
-            QQC2.Button {
+            SoftButton {
                 objectName: "firstLoadButton"
                 text: qsTr("Load")
                 visible: !card.active
@@ -80,7 +80,7 @@ QQC2.Frame {
                 visible: card.active
                 onClicked: cancelDialog.open()
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "firstLoadTerminalHelp"
                 text: qsTr("I loaded it in a terminal")
                 enabled: !card.active

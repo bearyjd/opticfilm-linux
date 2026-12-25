@@ -515,7 +515,7 @@ Kirigami.Page {
                 Layout.maximumWidth: page.trayWidth
                 Layout.fillHeight: true
             }
-            Kirigami.Separator { visible: !page.compact; Layout.fillHeight: true }
+            Kirigami.Separator { color: Theme.line; visible: !page.compact; Layout.fillHeight: true }
             SheetView {
                 id: sheet
                 Layout.fillWidth: true
@@ -528,7 +528,7 @@ Kirigami.Page {
                     trayMetaDialog.open();
                 }
             }
-            Kirigami.Separator { visible: page.expanded; Layout.fillHeight: true }
+            Kirigami.Separator { color: Theme.line; visible: page.expanded; Layout.fillHeight: true }
             Item {
                 id: inspectorDockSlot
                 objectName: "inspectorDockSlot"
