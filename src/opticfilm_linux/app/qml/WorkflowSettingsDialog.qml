@@ -7,6 +7,7 @@ import org.kde.kirigami as Kirigami
 // decides over the saved value, and then its switch is locked here.
 Kirigami.Dialog {
     id: dialog
+    readonly property DialogTitleFont titleFont: DialogTitleFont { host: dialog }
     objectName: "workflowSettingsDialog"
     title: qsTr("Workflow settings")
     preferredWidth: Math.min(32 * Theme.gu, parent ? parent.width * 0.9 : 32 * Theme.gu)

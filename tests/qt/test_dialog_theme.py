@@ -61,8 +61,8 @@ def test_dialog_surfaces_and_buttons_follow_live_theme(dialogs, name):
     QMetaObject.invokeMethod(dialog, "open")
     QTest.qWait(100)
     for theme, surface, accent in [
-        ("dark", "#232a38", "#83b4ff"),
-        ("light", "#ffffff", "#255caa"),
+        ("dark", "#231e2b", "#ffb04a"),
+        ("light", "#fffdf9", "#7a1f6b"),
     ]:
         bridge.setTheme(theme)
         QTest.qWait(100)
@@ -72,7 +72,7 @@ def test_dialog_surfaces_and_buttons_follow_live_theme(dialogs, name):
         content = dialog.property("contentItem")
         colors = root.labelColors(content).toVariant()
         assert colors
-        expected_text = {"#f1f5fc", "#abb8ce"} if theme == "dark" else {"#172133", "#53637b"}
+        expected_text = {"#fbf3e6", "#c0b2c4"} if theme == "dark" else {"#26122f", "#66546b"}
         assert set(colors) <= expected_text
         footer = dialog.property("footer")
         buttons = root.pillButtons(content).toVariant() + root.pillButtons(footer).toVariant()
@@ -80,7 +80,7 @@ def test_dialog_surfaces_and_buttons_follow_live_theme(dialogs, name):
         for button in buttons:
             assert button.property("implicitHeight") == metrics["controlHeight"]
             if button.isEnabled() and not button.property("flat"):
-                danger = "#ff9a9a" if theme == "dark" else "#a8201a"
+                danger = "#ff95a3" if theme == "dark" else "#ad1f1f"
                 expected = danger if button.property("danger") else accent
                 assert button.property("background").property("color").name() == expected
     QMetaObject.invokeMethod(dialog, "close")
@@ -126,7 +126,7 @@ def test_start_page_uses_rounded_card_and_pill_actions(dialogs):
     assert card is not None
     assert create.findChild(QQuickItem, "pillFocusRing") is not None
     assert not create.isEnabled()
-    for theme, surface in [("dark", "#232a38"), ("light", "#ffffff")]:
+    for theme, surface in [("dark", "#231e2b"), ("light", "#fffdf9")]:
         bridge.setTheme(theme)
         QTest.qWait(100)
         assert card.property("background").property("color").name() == surface
@@ -169,7 +169,7 @@ def test_error_banner_keeps_details_and_dismiss_actions(dialogs, tmp_path):
     QTest.keyClick(root, Qt.Key_Space)
     QTest.qWait(50)
     assert banner.property("showDetail") and detail.isVisible()
-    for theme, surface in [("dark", "#232a38"), ("light", "#ffffff")]:
+    for theme, surface in [("dark", "#231e2b"), ("light", "#fffdf9")]:
         bridge.setTheme(theme)
         QTest.qWait(50)
         assert banner.property("background").property("color").name() == surface
@@ -247,7 +247,7 @@ def test_severity_accents_follow_theme(dialogs, tmp_path):
     bridge.openBatch(str(tmp_path / "missing"), False)
     _wait_banner(bridge, True)
     banner = root.findChild(QQuickItem, "errorBanner")
-    for theme, error in [("dark", "#ff9a9a"), ("light", "#a8201a")]:
+    for theme, error in [("dark", "#ff95a3"), ("light", "#ad1f1f")]:
         bridge.setTheme(theme)
         QTest.qWait(50)
         assert banner.property("borderColor").name() == error
@@ -260,7 +260,7 @@ def test_enlarge_dialog_is_themed(dialogs):
     zoom = root.findChild(QObject, "enlargedEmptyFrame")
     QMetaObject.invokeMethod(zoom, "open")
     QTest.qWait(100)
-    for theme, surface in [("dark", "#232a38"), ("light", "#ffffff")]:
+    for theme, surface in [("dark", "#231e2b"), ("light", "#fffdf9")]:
         bridge.setTheme(theme)
         QTest.qWait(50)
         assert zoom.property("background").property("color").name() == surface

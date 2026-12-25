@@ -56,7 +56,7 @@ def test_jpeg_lanczos_and_resolution(tmp_path, shape, dpi, size):
     if expected.size != expected_size:
         expected = expected.resize(expected_size, Image.Resampling.LANCZOS)
     reference = BytesIO()
-    expected.save(reference, format="JPEG", quality=95)
+    expected.save(reference, format="JPEG", quality=97, subsampling=0)
     reference.seek(0)
     path = write_slide(
         rgb, OutputSpec(directory=tmp_path, fmt="jpeg", scan_dpi=dpi, jpeg_size=size)
@@ -155,6 +155,17 @@ def test_album_without_date_in_name(tmp_path):
     assert (
         write_slide(_image(), OutputSpec(directory=tmp_path, album="Trip")).name == "Trip_0001.tif"
     )
+
+
+def test_jpeg_keeps_fine_colour_detail(tmp_path):
+    """Alternating red and blue columns turn to mush when the colour is stored at half size."""
+    rgb = np.zeros((64, 64, 3), np.uint16)
+    rgb[:, ::2, 0] = 50000
+    rgb[:, 1::2, 2] = 50000
+    path = write_slide(rgb, OutputSpec(directory=tmp_path, fmt="jpeg"))
+    with Image.open(path) as image:
+        written = np.asarray(image).astype(int)
+    assert np.abs(written - (rgb >> 8)).max() <= 12
 
 
 def test_jpeg_is_8bit_rgb(tmp_path):

@@ -236,7 +236,7 @@ def test_finish_box_then_close_updates_next_box(window, tmp_path):
     _drain(bridge)
     bridge.closeBatch()
     _drain(bridge)
-    smoke._wait(bridge, lambda: not bridge.hasBatch and bridge.nextBox == 5)
+    smoke._wait(bridge, lambda: not bridge.hasBatch and layout_defaults(prefs).next_box == 5)
     assert layout_defaults(prefs).next_box == 5
     assert layout_defaults(prefs).collection == "Fam"
 

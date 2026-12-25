@@ -6,7 +6,12 @@ from typing import Any
 
 from PySide6.QtCore import Property, QUrl, Signal, Slot
 
-from opticfilm_linux.app.prefs import batch_subfolder, last_writable, last_writable_record
+from opticfilm_linux.app.prefs import (
+    batch_subfolder,
+    last_writable,
+    last_writable_record,
+    recent_batches,
+)
 from opticfilm_linux.app.qt import form_checks
 from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
@@ -27,11 +32,15 @@ class StartBridge(SwitchBridge):
 
     prefillParentChanged = Signal()  # noqa: N815
     nameTakenProblemChanged = Signal()  # noqa: N815
+    exportFolderNoteChanged = Signal()  # noqa: N815
     prefillParent = Property(  # noqa: N815
         str, lambda self: self._parent_check.problem, notify=prefillParentChanged
     )
     nameTakenProblem = Property(  # noqa: N815
         str, lambda self: self._name_check.problem, notify=nameTakenProblemChanged
+    )
+    exportFolderNote = Property(  # noqa: N815
+        str, lambda self: self._folder_check.problem, notify=exportFolderNoteChanged
     )
 
     def _start_form_checks(self) -> None:
@@ -39,10 +48,14 @@ class StartBridge(SwitchBridge):
         self._parent_check.changed.connect(self.prefillParentChanged)
         self._name_check = DestinationCheck(self, probe=form_checks.name_taken, pending="")
         self._name_check.changed.connect(self.nameTakenProblemChanged)
+        note = form_checks.export_folder_note
+        self._folder_check = DestinationCheck(self, probe=note, pending="")
+        self._folder_check.changed.connect(self.exportFolderNoteChanged)
 
     def _close_form_checks(self) -> None:
         self._parent_check.close()
         self._name_check.close()
+        self._folder_check.close()
 
     @Slot()
     def requestParentPrefill(self) -> None:  # noqa: N802
@@ -55,6 +68,13 @@ class StartBridge(SwitchBridge):
     def checkBatchName(self, parent_url: str, name: str) -> None:  # noqa: N802
         """Ask whether the name is taken; the answer arrives in ``nameTakenProblem``."""
         self._name_check.request(QUrl(parent_url).toLocalFile(), name)
+
+    @Slot(str)
+    def checkExportFolder(self, folder_url: str) -> None:  # noqa: N802
+        """Ask whether the export folder already holds another batch's pictures; the answer
+        arrives in ``exportFolderNote``."""
+        recent = tuple(r.path for r in recent_batches(self._prefs))
+        self._folder_check.request(QUrl(folder_url).toLocalFile(), recent)
 
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802
