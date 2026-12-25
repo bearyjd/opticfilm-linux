@@ -145,18 +145,14 @@ Kirigami.ScrollablePage {
         ErrorBanner {
             Layout.fillWidth: true
         }
-        Kirigami.Heading {
-            text: qsTr("OpticFilm Linux")
-            level: 1
-        }
-        QQC2.Label {
-            font.pixelSize: Theme.fontBody
-            text: qsTr("Scan four-slide trays, review the results and export finished slides.")
-            color: Theme.muted
+        StartHeader {
+            Layout.fillWidth: true
         }
         Kirigami.Heading {
             text: page.switching ? qsTr("Switch collection") : qsTr("New batch")
             level: 2
+            font.family: Theme.displayFont
+            font.weight: Theme.displayWeight
         }
         Card {
             objectName: "newBatchCard"
@@ -580,6 +576,8 @@ Kirigami.ScrollablePage {
         Kirigami.Heading {
             text: qsTr("Recent batches")
             level: 2
+            font.family: Theme.displayFont
+            font.weight: Theme.displayWeight
         }
         QQC2.Label {
             font.pixelSize: Theme.fontBody

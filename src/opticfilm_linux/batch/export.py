@@ -25,8 +25,9 @@ import hashlib
 import os
 import shutil
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -82,6 +83,7 @@ from opticfilm_linux.batch.model import (
     TrayRecord,
     TrayStage,
 )
+from opticfilm_linux.batch.rescan import needs_approval
 from opticfilm_linux.batch.store import BatchError, BatchStore
 from opticfilm_linux.batch.turn_masters import drop_turn_masters, turn_masters_size
 from opticfilm_linux.output import (
@@ -123,6 +125,8 @@ class ExportResult:
 class FreeableTray:
     number: int
     bytes: int
+    sweep_version: int = 1
+    rescanned: bool = False  # deleting it also deletes the scans it replaced
 
 
 def _mark_exported(
@@ -624,12 +628,18 @@ def _check_blank_decisions(tray: TrayRecord) -> None:
         )
 
 
-def _cleanup_policy(manifest: BatchManifest, number: int, *, release_first: bool) -> None:
+def _cleanup_policy(
+    manifest: BatchManifest, number: int, *, release_first: bool, approved_sweep: int = 0
+) -> None:
     if _tray(manifest, number).raw_removed:
         return  # finish an already committed removal even if automatic mode was disabled
     if manifest.defaults.keep_raw:
         raise CleanupPolicyRefused("keep raw is enabled; raw scans must be kept")
     tray = _tray(manifest, number)
+    if needs_approval(tray) and approved_sweep != tray.sweep_version:
+        raise CleanupPolicyRefused(
+            f"tray {number} was scanned again; its raw scans are kept until you approve the new one"
+        )
     _check_blank_decisions(tray)
     if _unreviewed_flags(tray):
         raise CleanupPolicyRefused("flagged slides require owner review before freeing raw")
@@ -663,7 +673,7 @@ def _recheck_released_raw(store: BatchStore, manifest: BatchManifest, number: in
 
 
 def check_cleanup_allowed(
-    store: BatchStore, number: int, *, release_first: bool = False
+    store: BatchStore, number: int, *, release_first: bool = False, approved_sweep: int = 0
 ) -> TrayRecord:
     """Freshly check policy and durable artifacts for either cleanup entry point."""
     manifest = store.snapshot()
@@ -671,7 +681,7 @@ def check_cleanup_allowed(
     if tray is None:
         raise BatchError(f"no tray {number} in this batch")
     _recheck_released_raw(store, manifest, number)
-    _cleanup_policy(manifest, number, release_first=release_first)
+    _cleanup_policy(manifest, number, release_first=release_first, approved_sweep=approved_sweep)
     if tray.raw_removed:
         _check_interrupted_cleanup(store, tray, _checked_snapshot)
         return tray
@@ -688,18 +698,31 @@ def check_cleanup_allowed(
     return tray
 
 
-def cleanup_raw(store: BatchStore, number: int, *, release_first: bool = False) -> int:
-    """Delete exported raw sweeps; serialize verification, commit, deletion and reporting."""
+def cleanup_raw(
+    store: BatchStore, number: int, *, release_first: bool = False, approved_sweep: int = 0
+) -> int:
+    """Delete exported raw sweeps; serialize verification, commit, deletion and reporting.
+
+    ``approved_sweep`` is the sweep version the owner approved; a re-scanned tray needs it.
+    """
     with _CLEANUP_LOCK:
-        return _cleanup_raw(store, number, release_first=release_first)
+        return _cleanup_raw(
+            store, number, release_first=release_first, approved_sweep=approved_sweep
+        )
 
 
-def _cleanup_raw(store: BatchStore, number: int, *, release_first: bool) -> int:
+def _cleanup_raw(
+    store: BatchStore, number: int, *, release_first: bool, approved_sweep: int
+) -> int:
     retry_cleanup_resets(store)
-    tray = check_cleanup_allowed(store, number, release_first=release_first)
+    tray = check_cleanup_allowed(
+        store, number, release_first=release_first, approved_sweep=approved_sweep
+    )
     folders = tuple(_checked_sweep_folders(store, number))
     freed = sum(_folder_size(path) for path in folders)
-    before = _commit_cleanup(store, tray, folders, release_first=release_first)
+    before = _commit_cleanup(
+        store, tray, folders, release_first=release_first, approved_sweep=approved_sweep
+    )
     _delete(store, before, number, folders, release_first=release_first)
     _record_cleanup_complete(store, tray)
     return freed + drop_turn_masters(store, number)
@@ -714,14 +737,21 @@ def retry_cleanup_resets(store: BatchStore) -> None:
 
 
 def _commit_cleanup(
-    store: BatchStore, tray: TrayRecord, folders: tuple[Path, ...], *, release_first: bool
+    store: BatchStore,
+    tray: TrayRecord,
+    folders: tuple[Path, ...],
+    *,
+    release_first: bool,
+    approved_sweep: int = 0,
 ) -> BatchManifest:
     evidence = store.snapshot()
     current = _tray(evidence, tray.number)
     unchanged = without_meta(current) == without_meta(tray)  # a description edit is fine
     if not unchanged or not (current.raw_removed or _still_freeable(current)):
         raise CleanupRetryRequired(f"tray {tray.number} changed meanwhile; retry cleanup")
-    _cleanup_policy(evidence, tray.number, release_first=release_first)
+    _cleanup_policy(
+        evidence, tray.number, release_first=release_first, approved_sweep=approved_sweep
+    )
     first = release_first and not current.raw_removed
     if released := first and _release_candidate(evidence, tray.number):
         _verify_release_evidence(evidence, current)
@@ -754,12 +784,14 @@ def freeable_trays(store: BatchStore, *, release_first: bool = False) -> tuple[F
     found = []
     for tray in store.snapshot().trays:
         candidate = _still_freeable(tray) or _half_cleaned(store, tray)
+        # Listed for the owner to decide on; ``free_space`` still needs that decision.
+        allowed = partial(check_cleanup_allowed, approved_sweep=tray.sweep_version)
         if candidate and _cleanup_listable(
-            store, tray.number, check_allowed=check_cleanup_allowed, release_first=release_first
+            store, tray.number, check_allowed=allowed, release_first=release_first
         ):
             size = sum(_folder_size(p) for p in _checked_sweep_folders(store, tray.number))
             size += turn_masters_size(store, tray.number)
-            found.append(FreeableTray(number=tray.number, bytes=size))
+            found.append(FreeableTray(tray.number, size, tray.sweep_version, needs_approval(tray)))
     return tuple(found)
 
 
@@ -770,18 +802,34 @@ def free_space(
     only: Collection[int] | None = None,
     *,
     release_first: bool = False,
+    sweeps: Mapping[int, int] | None = None,
 ) -> int:
     """Remove the raw scans of fully exported trays; stops between trays when cancelled.
 
-    ``only`` limits it to the trays the owner was shown and confirmed. Returns the bytes freed.
+    ``only`` limits it to the trays the owner was shown and confirmed, ``sweeps`` to the sweep
+    version shown for each; a re-scanned tray is kept unless named there. Returns the bytes freed.
     """
-    candidates = freeable_trays(store, release_first=release_first)
-    trays = tuple(t for t in candidates if only is None or t.number in only)
+    shown = dict(sweeps or {})
+    trays = tuple(
+        t
+        for t in freeable_trays(store, release_first=release_first)
+        if (only is None or t.number in only)
+        and shown.get(t.number, 0 if t.rescanned else t.sweep_version) == t.sweep_version
+    )
     freed = 0
     for done, tray in enumerate(trays, start=1):
         if cancel is not None and cancel.is_set():
             break
-        freed += cleanup_raw(store, tray.number, release_first=release_first)
+        now = _tray(store.snapshot(), tray.number)
+        unchanged = now.sweep_version == tray.sweep_version
+        if not unchanged or not (_still_freeable(now) or _half_cleaned(store, now)):
+            continue  # re-scanned or edited since it was confirmed: keep its raw scans
+        freed += cleanup_raw(
+            store,
+            tray.number,
+            release_first=release_first,
+            approved_sweep=shown.get(tray.number, 0),
+        )
         if on_progress is not None:
             on_progress(done, len(trays))
     return freed

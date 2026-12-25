@@ -19,6 +19,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
+from functools import partial
 
 from opticfilm_linux.batch import export, review
 from opticfilm_linux.batch.cleanup_state import CLEANUP_LOCK
@@ -43,6 +44,14 @@ from opticfilm_linux.batch.model import (
     TrayStage,
 )
 from opticfilm_linux.batch.reorient import publish_turns, reorient_preview, stage_turn
+from opticfilm_linux.batch.rescan import (
+    FELL_BACK,
+    can_fall_back,
+    fallen_back,
+    replaces_a_scan,
+    set_aside_sweeps,
+    to_fall_back_on,
+)
 from opticfilm_linux.batch.skipped import (
     check_scanned_positions,
     drop_skipped_previews,
@@ -57,7 +66,10 @@ from opticfilm_linux.scanner.interrupted import ScanInterrupted
 from opticfilm_linux.sweepstore import save_sweep
 from opticfilm_linux.worker import lower_worker_priority
 
-RESCANNABLE = (TrayStage.REVIEW, TrayStage.FAILED)
+# An exported tray keeps its slide numbers, labels and delivery history; the files already
+# exported stay, and exporting again writes new ones beside them (never over them). A tray whose
+# raw scans a cleanup removed can be scanned again too; the new sweep is then its only raw scan.
+RESCANNABLE = (TrayStage.REVIEW, TrayStage.FAILED, TrayStage.EXPORTED)
 IN_FLIGHT = (TrayStage.SCANNING, TrayStage.SCANNED, TrayStage.ENHANCING)
 TURN_GROUP = 8  # background turns published per manifest write
 
@@ -65,7 +77,12 @@ log = logging.getLogger(__name__)
 
 
 def _restart_rescan(
-    manifest: BatchManifest, tray: TrayRecord, skipped: tuple[int, ...] = ()
+    manifest: BatchManifest,
+    tray: TrayRecord,
+    skipped: tuple[int, ...] = (),
+    *,
+    replaces_scan: bool = True,
+    fall_back_on: TrayRecord | None = None,
 ) -> BatchManifest:
     number = tray.number
     current = next(t for t in manifest.trays if t.number == number)
@@ -96,6 +113,8 @@ def _restart_rescan(
         auto_failed=(),
         auto_flagged=(),
         skipped=skipped,
+        base_sweep=current.base_sweep if replaces_scan else current.sweep_version + 1,
+        before_rescan=fall_back_on,
     )
     return dataclasses.replace(
         manifest,
@@ -176,11 +195,9 @@ class BatchRunner:
             raise BatchError(
                 "This tray belongs to a closed section; scan a fresh tray in the current section."
             )
-        if tray.stage not in RESCANNABLE and not (
-            tray.raw_removed and tray.stage is TrayStage.EXPORTED
-        ):
+        if tray.stage not in RESCANNABLE:
             raise BatchError(
-                f"tray {number} is {tray.stage}; it can only be re-scanned from review"
+                f"tray {number} is {tray.stage}; wait until it is in review, exported or failed"
             )
         self._require_ready()
 
@@ -190,7 +207,15 @@ class BatchRunner:
                 raise BatchError("raw scans are being removed; try rescan after cleanup finishes")
             try:
                 export.retry_cleanup_resets(self._store)
-                self._store.update(lambda manifest: _restart_rescan(manifest, tray, skipped))
+                tray_dir = self._store.tray_dir(number)
+                restart = partial(
+                    _restart_rescan,
+                    tray=tray,
+                    skipped=skipped,
+                    replaces_scan=replaces_a_scan(tray_dir, tray),
+                    fall_back_on=to_fall_back_on(tray_dir, tray),
+                )
+                self._store.update(restart)
                 drop_skipped_previews(self._store, number, skipped)
                 self._emit(TrayStageChanged(number, TrayStage.SCANNING))
                 self._submit(self._scan_pool, self._scan_job, number, scan=True)
@@ -259,11 +284,14 @@ class BatchRunner:
             lambda: review.apply_settings_many(self._store, keys, changes),
         )
 
-    def restore_many(self, before) -> review.BulkEditResult:
-        """Undo a bulk edit at once; previews are turned back in the background, or re-rendered."""
+    def restore_many(self, before, sweeps=None) -> review.BulkEditResult:
+        """Undo a bulk edit at once; previews are turned back in the background, or re-rendered.
+        Slides scanned again since (``sweeps``: tray to sweep version) are skipped."""
         before = dict(before)
         result = self._edit_then_turn(
-            self._store.snapshot(), tuple(before), lambda: review.restore_many(self._store, before)
+            self._store.snapshot(),
+            tuple(before),
+            lambda: review.restore_many(self._store, before, sweeps),
         )
         for number, position in result.before:  # status and choices show now, previews follow
             self._emit(SlideUpdated(number, position))
@@ -374,8 +402,11 @@ class BatchRunner:
             self._fail(number, _describe(exc), (TrayStage.SCANNED, TrayStage.ENHANCING))
             return
         tray = self._tray(number)
+        failed = tray.stage is TrayStage.FAILED
+        if failed and self._fall_back(number, tray.error or "", (TrayStage.FAILED,)):
+            return
         self._emit(TrayStageChanged(number, tray.stage))
-        if tray.stage is TrayStage.FAILED:
+        if failed:
             self._emit(TrayFailed(number, tray.error or "enhancement failed"))
 
     def _turn_job(self, _number: int, bases: Mapping, keys: tuple[SlideKey, ...]) -> None:
@@ -566,13 +597,54 @@ class BatchRunner:
         raise BatchError(f"no tray {number} in this batch")
 
     def _fail(self, number: int, message: str, expected: tuple[TrayStage, ...]) -> None:
-        """Mark a tray FAILED, but only from a stage the failing job owns."""
+        """Mark a tray FAILED, but only from a stage the failing job owns. A failed re-scan
+        returns to the earlier scan instead."""
+        if self._fall_back(number, message, expected):
+            return
         applied = self._store.update_tray_if(
             number, lambda t: t.stage in expected, stage=TrayStage.FAILED, error=message
         )
         if applied:
             self._emit(TrayStageChanged(number, TrayStage.FAILED))
         self._emit(TrayFailed(number, message))
+
+    def _fall_back(
+        self, number: int, message: str, expected: tuple[TrayStage, ...], sequence: int = 0
+    ) -> bool:
+        tray = self._tray(number)
+        tray_dir = self._store.tray_dir(number)
+        if tray.stage not in expected or tray.before_rescan is None:
+            return False
+        if not can_fall_back(tray_dir, tray):  # the new sweep is all there is: it stays
+            self._store.update_tray_if(
+                number,
+                lambda t: t.stage in expected and t.sweep_version == tray.sweep_version,
+                before_rescan=None,
+            )
+            return False
+        version, applied = tray.sweep_version, False
+        try:
+            set_aside_sweeps(tray_dir, tray.before_rescan.sweep_version)
+        except OSError:  # stays failed; reopening the batch tries again
+            log.exception("could not return tray %s to its earlier scan", number)
+            return False
+
+        def change(manifest: BatchManifest) -> BatchManifest:
+            nonlocal applied
+            now = next(t for t in manifest.trays if t.number == number)
+            applied = now.stage in expected and now.sweep_version == version
+            if not applied:
+                return manifest
+            trays = (fallen_back(t) if t is now else t for t in manifest.trays)
+            return dataclasses.replace(manifest, trays=tuple(trays))
+
+        self._store.update(change)
+        if not applied:
+            return False
+        self._emit(TrayStageChanged(number, tray.before_rescan.stage))
+        self._emit(TrayFailed(number, f"{message.rstrip('.')}. {FELL_BACK}", sequence))
+        self._queue_stale_previews()
+        return True
 
     def _emit(self, event: BatchEvent) -> None:
         if isinstance(event, TrayFailed) and not event.operation_sequence:
@@ -633,6 +705,8 @@ class BatchRunner:
         message = INTERRUPTED_SCAN if cut_off else _describe(error)
         log.error("job for tray %s crashed: %s", number, message)
         try:
+            if self._fall_back(number, message, IN_FLIGHT, sequence):
+                return
             applied = self._store.update_tray_if(
                 number, lambda t: t.stage in IN_FLIGHT, stage=TrayStage.FAILED, error=message
             )

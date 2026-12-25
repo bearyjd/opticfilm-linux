@@ -9,8 +9,9 @@ QQC2.Button {
     implicitWidth: Math.max(5.5 * Theme.gu, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Theme.controlHeight
     horizontalPadding: Theme.spacingLarge
+    font.family: Theme.displayFont
     font.pixelSize: Theme.fontBody
-    font.weight: Font.DemiBold
+    font.weight: Theme.displayWeight
 
     // Enter clicks the button once per press, never on auto-repeat. A button Enter must not click
     // (a load) sets enterInstead: it gets the key event, and the platform theme's own Enter click

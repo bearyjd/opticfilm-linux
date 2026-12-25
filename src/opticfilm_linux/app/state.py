@@ -99,6 +99,8 @@ class FreeSpaceView:
     total: int = 0
     freed: int | None = None
     message: str = ""
+    sweeps: tuple[tuple[int, int], ...] = ()  # (tray number, sweep version) shown
+    rescanned: tuple[int, ...] = ()  # trays whose earlier scans go too
 
 
 LoadPhase = Literal["idle", "jogging", "await_reinsert", "loading", "done", "failed"]
