@@ -6,6 +6,7 @@ import org.kde.kirigami as Kirigami
 // "Edit tray description / date…": the tray's own values; its slides inherit them unless edited.
 Kirigami.Dialog {
     id: dialog
+    readonly property DialogTitleFont titleFont: DialogTitleFont { host: dialog }
     objectName: "trayMetaDialog"
     property int tray: 0
     property var meta: ({})
@@ -130,6 +131,7 @@ Kirigami.Dialog {
         contentItem: RowLayout {
             PillButton {
                 objectName: "trayMetaReset"
+                flat: true
                 text: qsTr("Reset to batch")
                 Accessible.name: qsTr("Reset the tray description and date to the batch values")
                 enabled: !bridge.readonly && (dialog.meta.descriptionLevel === "tray" || dialog.meta.dateLevel === "tray")
@@ -140,6 +142,7 @@ Kirigami.Dialog {
             }
             PillButton {
                 objectName: "trayMetaCancel"
+                flat: true
                 text: qsTr("Cancel")
                 onClicked: dialog.close()
             }
