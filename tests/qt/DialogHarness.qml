@@ -41,7 +41,10 @@ QQC2.ApplicationWindow {
     }
 
     function showsIcon(button) {
-        return button.contentItem.children.some(child => child.source !== undefined && child.visible && child.source.toString() !== "");
+        // An icon item shown with a theme name (IconImage) or a source.
+        const named = child => child.name !== undefined && child.name !== "";
+        const sourced = child => child.source !== undefined && child.source.toString() !== "";
+        return button.contentItem.children.some(child => child.visible && (named(child) || sourced(child)));
     }
 
     function pillButtons(item) {
