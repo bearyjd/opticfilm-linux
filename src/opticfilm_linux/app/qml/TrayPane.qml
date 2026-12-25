@@ -15,6 +15,7 @@ ColumnLayout {
     QQC2.Label {
         text: qsTr("TRAYS")
         color: Theme.muted
+        font.family: Theme.displayFont
         font.pixelSize: Theme.fontSmall
         Layout.margins: Theme.spacing
     }
@@ -32,7 +33,7 @@ ColumnLayout {
             color: Theme.text
             text: qsTr("Batch: %1 · %2").arg(pane.batchMeta.description || qsTr("no description")).arg(pane.batchMeta.date ? "~" + pane.batchMeta.date : qsTr("no date"))
         }
-        QQC2.Button {
+        SoftButton {
             objectName: "nextTrayMetaEdit"
             flat: true
             text: qsTr("Edit")
@@ -62,6 +63,8 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             horizontalPadding: pane.shortWindow ? Theme.spacingSmall / 2 : Theme.spacingLarge
+            // the display face is hard to read this small
+            font.family: pane.shortWindow ? Qt.application.font.family : Theme.displayFont
             font.pixelSize: pane.shortWindow ? Theme.fontSmall : Theme.fontBody
             contentItem: QQC2.Label {
                 text: parent.text
@@ -81,6 +84,8 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             horizontalPadding: pane.shortWindow ? Theme.spacingSmall / 2 : Theme.spacingLarge
+            // the display face is hard to read this small
+            font.family: pane.shortWindow ? Qt.application.font.family : Theme.displayFont
             font.pixelSize: pane.shortWindow ? Theme.fontSmall : Theme.fontBody
             contentItem: QQC2.Label {
                 text: parent.text

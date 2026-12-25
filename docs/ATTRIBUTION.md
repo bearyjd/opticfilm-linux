@@ -15,6 +15,15 @@ CC BY 4.0 for its documentation). We use:
 
 We plan to contribute to that project rather than fork it.
 
+## Righteous (display font)
+
+The app's title, headings, dialog titles and pill buttons use **Righteous** by Astigmatic
+(Brian J. Bonislawsky), taken unmodified from
+[google/fonts](https://github.com/google/fonts/tree/main/ofl/righteous). It is licensed under the
+SIL Open Font License 1.1, which ships beside it as
+`src/opticfilm_linux/app/fonts/Righteous-OFL.txt`. "Righteous" is a reserved font name: a modified
+copy must be renamed. All other text uses the system font.
+
 ## No vendor material
 
 This repository contains no Plustek code, binaries, firmware, ICC profiles, configuration

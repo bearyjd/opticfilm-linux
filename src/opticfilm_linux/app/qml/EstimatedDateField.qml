@@ -57,6 +57,7 @@ RowLayout {
     }
     PillButton {
         objectName: field.namePrefix + "DateClear"
+        flat: true
         text: qsTr("Clear")
         Accessible.name: qsTr("Clear the date")
         enabled: yearField.text !== ""

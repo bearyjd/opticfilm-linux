@@ -89,7 +89,7 @@ ListView {
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "recoverRaw" + row.number
                 visible: row.canRecoverRaw && !bridge.readonly
                 text: qsTr("Verify remaining scans…")

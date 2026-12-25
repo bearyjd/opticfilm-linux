@@ -202,7 +202,7 @@ def test_cancel_from_a_read_only_batch_stays_read_only(make, tmp_path, lock_rele
         writer.close()
 
 
-def test_a_plain_close_after_cancel_shows_the_normal_prefill(make, tmp_path):
+def test_a_plain_close_after_cancel_shows_a_clean_form(make, tmp_path):
     rig = make()
     rig.open_ready(batch_a(tmp_path))
     form = rig.switch()
@@ -214,10 +214,12 @@ def test_a_plain_close_after_cancel_shows_the_normal_prefill(make, tmp_path):
     assert rig.bridge.switchCarry == {}
     plain = rig.switch_page()
     assert plain.get("createBatch") == "Create batch"
-    rig.wait(lambda: plain.get("newBatchCollection") == "Other")
+    rig.settle(0.3)
+    # a plain new batch never inherits the closed batch's collection (owner's session, 2026-12-25)
+    assert plain.get("newBatchCollection") == ""
 
 
-def test_a_refused_switch_leaves_the_batch_open_and_close_prefills_normally(make, tmp_path):
+def test_a_refused_switch_leaves_the_batch_open_and_close_shows_a_clean_form(make, tmp_path):
     rig = make()
     a = batch_a(tmp_path)
     rig.open_ready(a)
@@ -230,4 +232,6 @@ def test_a_refused_switch_leaves_the_batch_open_and_close_prefills_normally(make
     rig.wait(lambda: not rig.bridge.hasBatch)
     plain = rig.switch_page()
     assert plain.get("createBatch") == "Create batch"
-    rig.wait(lambda: plain.get("newBatchCollection") == "Other")
+    rig.settle(0.3)
+    # a plain new batch never inherits the closed batch's collection (owner's session, 2026-12-25)
+    assert plain.get("newBatchCollection") == ""
