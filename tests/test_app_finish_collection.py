@@ -140,7 +140,8 @@ def test_scans_left_by_an_earlier_finish_can_be_removed_from_the_app(opened, mon
     view = _check(c)
     assert view.remaining and view.problems == ()
     c.confirm_finish_collection()
-    wait_until(c, lambda: not c.state().finish_left)
+    # the job's result, not only the mark: raw_removed is written before the folders go
+    wait_until(c, lambda: c.state().finish.freed is not None and not c.state().finish_left)
     assert _sweeps(directory) == []
 
 
