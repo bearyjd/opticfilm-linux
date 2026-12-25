@@ -140,7 +140,7 @@ Kirigami.ScrollablePage {
         if (guessedName !== "")
             prefilled = true;
     }
-    onParentFolderChanged: fillName(); onDateTextChanged: fillName() // a corrected date renames our own name only
+    onParentFolderChanged: fillName(); onDateTextChanged: if (quick) fillName() // a corrected date renames our own folder name
     // Described first, base directory chosen second: name, description and date follow now, and
     // the keys stay in the description
     onQuickChanged: if (formReady && quick) {
