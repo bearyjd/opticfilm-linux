@@ -6,6 +6,7 @@ the removal it would do, and after finishing what was removed and anything kept.
 
 from PySide6.QtCore import Property, Signal, Slot
 
+from opticfilm_linux.app.finish_commands import GO_PAUSE_S
 from opticfilm_linux.app.messages import bytes_text
 from opticfilm_linux.app.qt.workflow_bridge import WorkflowBridge
 from opticfilm_linux.app.state import AppState
@@ -83,6 +84,12 @@ def _rescanned_text(rescanned: tuple[tuple[int, int], ...]) -> str:
     )
 
 
+def _go_pause_ms(controller) -> int:
+    pause = getattr(controller, "_go_pause", GO_PAUSE_S)
+    seconds = pause if isinstance(pause, int | float) else GO_PAUSE_S
+    return int(seconds * 1000) + 300
+
+
 class FinishBridge(WorkflowBridge):
     """Mixin base of Bridge, which emits ``finishChanged`` with every new state."""
 
@@ -116,6 +123,9 @@ class FinishBridge(WorkflowBridge):
     finishDone = Property(  # noqa: N815
         bool, lambda self: bool((v := self._finish()) and v.freed is not None), notify=finishChanged
     )
+    # How long the Finish button stays off after the text changes: a little longer than the
+    # controller's pause, so a click on the enabled button is always taken (review of #183)
+    finishGoPauseMs = Property(int, lambda self: _go_pause_ms(self._controller), constant=True)  # noqa: N815
     finishText = Property(  # noqa: N815
         str,
         lambda self: finish_text(self._state) if self._finish() is not None else CHECKING,

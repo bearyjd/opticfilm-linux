@@ -21,6 +21,7 @@ def opened(tmp_path, monkeypatch, sweep600_dir):
     ticket = c.open_batch(directory)
     wait_until(c, lambda: c.state().lifecycle_finished >= ticket)
     assert c.state().batch_name == "trip"
+    c._go_pause = 0.0  # the pause after a check is shown has its own tests below
     yield c, directory, path
     c.shutdown()
 
@@ -217,8 +218,77 @@ def test_a_change_between_check_and_go_shows_a_fresh_check(opened):
     _go(c)
     wait_until(c, lambda: c.state().finish is not None and c.state().finish.changed)
     fresh = c.state().finish
-    assert (1, 1) in fresh.rejected and fresh.token == view.token
+    # a newly shown check is a new check: the old go can never approve it (review of 4c72d87)
+    assert (1, 1) in fresh.rejected and fresh.token != view.token
     assert _sweeps(directory) == before and not c.state().finished
+    c.confirm_finish_collection(view.token)  # the second half of a double click
+    wait_until(c, lambda: c._long_jobs == 0 and not c._job_futures)
+    assert _sweeps(directory) == before and not c.state().finished
+
+
+def test_a_double_go_never_approves_a_text_nobody_read(opened):
+    """The go right after a check is shown is too soon to have read it: it does nothing."""
+    c, directory, _ = opened
+    c._go_pause = 30.0
+    view = _check(c)
+    before = _sweeps(directory)
+    c.confirm_finish_collection(view.token)
+    c.confirm_finish_collection(view.token)
+    wait_until(c, lambda: c._long_jobs == 0 and not c._job_futures)
+    assert _sweeps(directory) == before and not c.state().finished
+    assert c.state().finish.token == view.token and c.state().finish.freed is None
+    c._go_pause = 0.0  # read now: the same go is accepted
+    c.confirm_finish_collection(view.token)
+    wait_until(c, lambda: c.state().finish.freed is not None)
+    assert _sweeps(directory) == []
+
+
+def test_a_go_while_the_check_is_still_running_does_nothing(opened, monkeypatch):
+    c, directory, _ = opened
+    view = _check(c)
+    before = _sweeps(directory)
+    with c._lock:
+        c._finish = dataclasses.replace(view, checking=True)
+    c.confirm_finish_collection(view.token)
+    wait_until(c, lambda: c._long_jobs == 0 and not c._job_futures)
+    assert _sweeps(directory) == before and not c.state().finished
+
+
+def test_an_unexpected_error_at_the_go_is_shown_as_a_problem(opened, monkeypatch):
+    """Review point 3: never an empty view, which would count as ready with no lists."""
+    c, directory, _ = opened
+    view = _check(c)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr(finish, "finish_collection", broken)
+    c.confirm_finish_collection(view.token)
+    wait_until(c, lambda: c.state().finish is not None and c.state().finish.problems)
+    assert "disk gone" in " ".join(c.state().finish.problems)
+    assert not c.state().finish.running
+
+
+def test_opening_another_batch_drops_the_finish_check(opened, tmp_path):
+    c, _, _ = opened
+    _check(c)
+    with BatchStore.create(tmp_path / "other", name="other") as _store:
+        pass
+    ticket = c.open_batch(tmp_path / "other")
+    wait_until(c, lambda: c.state().lifecycle_finished >= ticket)
+    assert c.state().batch_name == "other"
+    assert c.state().finish is None and c._finish is None
+
+
+def test_a_moving_holder_is_a_reason_to_wait(opened):
+    c, _, _ = opened
+    with c._lock:
+        c._holder_busy = True
+    try:
+        assert c._finish_busy() == finish.HOLDER_MOVING
+    finally:
+        with c._lock:
+            c._holder_busy = False
 
 
 def test_a_check_with_problems_never_finishes_even_if_fixed_since(opened):
@@ -304,6 +374,7 @@ def test_scans_left_by_a_cut_off_removal_are_offered_after_a_restart(
             finish.finish_collection(store)
         monkeypatch.undo()
     c = make_controller(sweep600_dir)
+    c._go_pause = 0.0
     try:
         ticket = c.open_batch(tmp_path / "work" / "trip")
         wait_until(c, lambda: c.state().lifecycle_finished >= ticket)

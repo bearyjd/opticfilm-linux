@@ -513,3 +513,30 @@ def test_the_busy_reason_at_the_go_refuses(collection):
     with pytest.raises(finish.FinishRefused) as refused:
         finish.finish_collection(store, busy=finish.SCANNING)
     assert refused.value.reasons[0] == finish.SCANNING and _raw_kept(store)
+
+
+def _automatic(store):
+    store.update(
+        lambda m: dataclasses.replace(m, defaults=dataclasses.replace(m.defaults, auto_export=True))
+    )
+
+
+def test_an_automatic_batch_with_a_rejected_slide_finishes(collection):
+    """Review of 4c72d87, point 1: a rejected slide never gets an export, so its missing receipt
+    must not refuse Finish for good in an automatic batch."""
+    store, _ = collection
+    _automatic(store)
+    assert finish.finish_problems(store) == ()
+    result = finish.finish_collection(store, expected=finish.shown(store))
+    assert result.kept == () and not store.sweep_dir(1, 1).exists()
+    assert store.snapshot().trays[0].raw_removed
+
+
+def test_a_rejected_slide_with_an_old_receipt_does_not_refuse_either(collection):
+    store, _ = collection
+    _automatic(store)
+    old = _slide(store, 1).exports[-1]
+    _set_slide(store, 2, exports=(dataclasses.replace(old, render_signature="old settings"),))
+    assert finish.finish_problems(store) == ()
+    result = finish.finish_collection(store, expected=finish.shown(store))
+    assert result.kept == () and not store.sweep_dir(1, 1).exists()

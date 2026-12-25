@@ -37,6 +37,15 @@ Kirigami.Dialog {
     closePolicy: bridge.finishRunning ? QQC2.Popup.NoAutoClose : QQC2.Popup.CloseOnEscape
     onClosed: if (bridge.hasFinish && !bridge.finishRunning)
         bridge.dismissFinishCollection()
+    // A new text keeps the Finish button off for a moment: the second click of a double click
+    // must never approve a text nobody has read (the controller ignores such a go too)
+    readonly property string shownText: bridge.finishText
+    onShownTextChanged: readPause.restart()
+    Timer {
+        id: readPause
+        objectName: "finishReadPause"
+        interval: bridge.finishGoPauseMs
+    }
     ColumnLayout {
         spacing: Theme.spacing
         QQC2.Label {
@@ -76,6 +85,7 @@ Kirigami.Dialog {
                 Layout.alignment: Qt.AlignRight
                 objectName: "finishCollectionConfirm"
                 visible: bridge.finishReady
+                enabled: !readPause.running
                 text: qsTr("Finish and remove working scans")
                 icon.name: "edit-delete"
                 danger: true

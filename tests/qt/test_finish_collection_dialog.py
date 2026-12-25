@@ -68,6 +68,7 @@ def test_finishing_asks_then_removes_the_working_scans(rig, tmp_path):
     assert _find(rig, "freeSpaceAction").property("visible") is False
     confirm = _find(rig, "finishCollectionConfirm")
     assert confirm.property("text") == "Finish and remove working scans"
+    rig.wait(lambda: confirm.property("enabled") is True)  # after the short read pause
     QTest.qWait(200)
     ready = rig.root.grabWindow()
     QMetaObject.invokeMethod(confirm, "click")
@@ -157,10 +158,33 @@ def test_slides_nobody_looked_at_are_named_and_never_called_decided(rig):
     assert "nobody has looked at 1 of the slides the app accepted (tray 1: slide 1)" in text
     assert "Every slide is decided" not in text
     confirm = _find(rig, "finishCollectionConfirm")
-    assert confirm.property("visible") is True and confirm.property("enabled") is True
+    rig.wait(lambda: confirm.property("enabled") is True)
+    assert confirm.property("visible") is True
     assert (
         label.mapToScene(label.boundingRect().bottomLeft()).y()
         <= confirm.mapToScene(confirm.boundingRect().topLeft()).y()
     )
     QMetaObject.invokeMethod(confirm, "click")
     rig.wait(lambda: rig.bridge.finishDone)
+
+
+def test_a_new_text_keeps_the_finish_button_off_for_a_moment(rig):
+    """Review of 4c72d87: the second click of a double click never approves a text nobody read."""
+    _open_dialog(rig)
+    rig.wait(lambda: rig.bridge.finishReady)
+    confirm = _find(rig, "finishCollectionConfirm")
+    pause = _find(rig, "finishReadPause")
+    assert confirm.property("enabled") is False and pause.property("running") is True
+    assert pause.property("interval") > 800  # longer than the controller's own pause
+    rig.wait(lambda: confirm.property("enabled") is True)
+    store = rig.controller._session.store
+    tray = store.snapshot().trays[0]
+    store.update_tray(
+        1, slides=tuple(dataclasses.replace(s, owner_decided=False) for s in tray.slides)
+    )
+    QMetaObject.invokeMethod(_find(rig, "finishCollectionAction"), "trigger")  # check again
+    rig.wait(lambda: rig.bridge.hasFinish and not rig.bridge.finishChecking)
+    store.update_tray(1, slides=tray.slides)
+    QMetaObject.invokeMethod(_find(rig, "finishCollectionAction"), "trigger")
+    rig.wait(lambda: rig.bridge.finishReady)
+    assert confirm.property("enabled") is False  # a new text: off again for a moment

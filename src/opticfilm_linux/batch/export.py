@@ -568,8 +568,11 @@ def _delete(
 
 def _check_render_receipts(manifest: BatchManifest, tray: TrayRecord) -> None:
     defaults = manifest.defaults
+    # Judged as finished, like the export check: a slide the owner rejected gets no export, so
+    # neither a missing receipt nor an old one of its own may refuse (review of #183)
+    delivering = dataclasses.replace(tray, finished=True)
     for slide in tray.slides:
-        if slide.status in NO_DELIVERY:
+        if not _delivers(delivering, slide):
             continue
         if not slide.exports or not slide.exports[-1].render_signature:
             raise CleanupPolicyRefused(
