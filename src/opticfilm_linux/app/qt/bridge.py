@@ -660,6 +660,12 @@ class Bridge(WorkflowBridge):
             self._controller.clear_key_refusal()
         return verdict.allowed
 
+    @Slot(str)
+    def refuseKey(self, reason: str) -> None:  # noqa: N802
+        """A key the window itself refused (Enter on a focused button): shown like a key refusal."""
+        self._controller.show_key_refusal(reason)
+        self._key_banner_timer.start()
+
     @Slot()
     def dismissBanner(self) -> None:  # noqa: N802
         self._controller.dismiss_banner()

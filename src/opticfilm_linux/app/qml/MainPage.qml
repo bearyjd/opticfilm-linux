@@ -165,16 +165,27 @@ Kirigami.Page {
         else if (event.key === Qt.Key_L) { if (bridge.keyAllowed(letter, repeat, typing)) bridge.loadNextHolder(); }
         else if (event.key === Qt.Key_X) { if (bridge.keyAllowed(letter, repeat, typing)) exportDialog.open(); }
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            // Enter on a focused button (Eject reached by Tab) is about that button
+            // Enter never presses a focused button other than Scan (Eject reached by Tab), nor a slider
             const active = page.Window.window ? page.Window.window.activeFocusItem : null;
-            if (active && active !== primaryButton && active.autoExclusive !== undefined && typeof active.toggle === "function")
-                return true;  // an AbstractButton (autoExclusive and toggle() are its own)
-            if (active && typeof active.increase === "function")
-                return true;  // a slider ignores Enter, which must not become a scan
+            if (active && active !== primaryButton && ((active.autoExclusive !== undefined && typeof active.toggle === "function")
+                    || typeof active.increase === "function"))
+                return page.refuseEnter(active);  // an AbstractButton (autoExclusive, toggle()) or a slider
             if (bridge.canScan) { if (bridge.keyAllowed("S", repeat, typing)) bridge.scan(); }
             else if (bridge.loadAndScanEnabled && bridge.canLoadAndScan) bridge.loadAndScan();
+            else bridge.keyAllowed("S", repeat, typing);  // nothing to start: the banner says why
         }
         else if (bridge.keyAllowed(letter, repeat, typing)) finishBoxDialog.open();
+        return true;
+    }
+
+    // Enter on a focused button or slider: say why nothing happened and give the focus back to
+    // the page, so the next Enter scans (or says why not)
+    function refuseEnter(item) {
+        const name = item.text ? "“" + item.text + "”" : qsTr("this control");
+        bridge.refuseKey(qsTr("Enter does not press %1: click it or press Space. Enter again scans.").arg(name));
+        item.focus = false;  // else the page, a focus scope, hands the focus straight back to it
+        page.forceActiveFocus();
+        enterQuiet.restart();  // the second press of a quick double press must not scan
         return true;
     }
 
@@ -702,6 +713,7 @@ Kirigami.Page {
             compact: page.compact
             onBlockingGained: page.closeDrawers()
             onLoadHelp: loadHelpDialog.open()
+            onEnterRefused: button => page.refuseEnter(button)
             onConfirmScanner: confirmScannerDialog.open()
             onReviewEmptyFrames: {
                 emptyFramesDialog.tray = bridge.emptyConfirmationTray;
