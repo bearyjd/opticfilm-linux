@@ -48,7 +48,8 @@ _F = re.IGNORECASE | re.ASCII
 _QUOTE = "['’]"
 _DASH = "[-–—]"
 _TO = rf"(?:{_DASH}|\bto\b|through|thru|until)"
-_SEP = r"[\s,./–—-]{0,3}(?:of\s+)?"
+# No comma: "Aunt May, 1972" names an aunt; a month opening its part still may ("Aug, 1962")
+_SEP = r"[\s./–—-]{0,3}(?:of\s+)?"
 
 
 def _mon(name: str) -> str:
@@ -87,7 +88,7 @@ _RE_MON_RANGE = re.compile(
     rf"{_mon('a')}\s*(?:{_DASH}|\bto\b|through|thru)\s*{_mon('b')}{_SEP}(?P<y>\d{{4}})(?!\d)", _F
 )
 _RE_YEAR_RANGE = re.compile(
-    rf"(?<![\d/])(?P<a>{_YEAR4})\s*{_TO}\s*(?P<b>{_YEAR4}|\d{{2}})(?!\d)", _F
+    rf"(?<![\d/])(?P<a>{_YEAR4})\s*(?:{_TO}|/)\s*(?P<b>{_YEAR4}|\d{{2}})(?![\d/])", _F
 )
 _RE_BETWEEN = re.compile(rf"\bbetween\s+(?P<a>{_YEAR4})\s+and\s+(?P<b>{_YEAR4})(?!\d)", _F)
 _RE_OR = re.compile(rf"(?<!\d)(?P<a>{_YEAR4})\s+or\s+(?P<b>{_YEAR4})(?!\d)", _F)
@@ -96,7 +97,22 @@ _RE_SHORT_RANGE = re.compile(
     _F,
 )
 _RE_MON_YEAR = re.compile(rf"{_mon('m')}{_SEP}(?P<y>\d{{4}})(?!\d)", _F)
+_RE_MON_COMMA_YEAR = re.compile(rf"(?:^|(?<=[,;:(]))\s*{_mon('m')}\s*,\s*(?P<y>\d{{4}})(?!\d)", _F)
+# A month with a two-digit year: "Oct '72", "Oct-72", "October 72"; after a space only a number
+# that cannot be a day ("June 30" is a day)
+_RE_MON_SHORT_YEAR = re.compile(
+    rf"{_mon('m')}(?:\s*{_QUOTE}|[-–—.]|\s+(?=[4-9]\d|3[2-9]))(?P<y>\d{{2}})(?![\d])", _F
+)
+# A season counts as a date only next to a year: "summer 1974", "winter of '79"
+_RE_SEASON = re.compile(r"\b(?P<s>spring|summer|fall|autumn|winter)\b", _F)
+_RE_SEASON_YEAR = re.compile(
+    rf"\b(?P<s>spring|summer|fall|autumn|winter)\b(?=\s+(?:of\s+)?(?:{_QUOTE}\d{{2}}|{_YEAR4})(?!\d))",
+    _F,
+)
 _RE_YEAR_MON = re.compile(rf"(?<!\d)(?P<y>\d{{4}}){_SEP}{_mon('m')}", _F)
+_RE_YEAR_COMMA_MON = re.compile(
+    rf"(?<!\d)(?P<y>\d{{4}})\s*,\s*{_mon('m')}(?=\s*(?:$|[,;:)]))", _F
+)  # "1975, July": the month ends its part
 _RE_NUM_YM = re.compile(r"(?<![\d/])(?P<y>\d{4})[-/](?P<m>\d{1,2})(?![\d/-])", _F)
 _RE_NUM_MY = re.compile(r"(?<![\d/.-])(?P<m>\d{1,2})/(?P<y>\d{4})(?![\d/])", _F)
 _RE_SHORT_YEAR = re.compile(rf"(?<![\w'’]){_QUOTE}(?P<y>\d{{2}})(?!\d)", _F)
@@ -111,13 +127,12 @@ _RE_YEAR = re.compile(
 )
 _STREET = (
     "st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane|way|ct|court|apt|unit|suite|hwy|route|rt|"
-    "no|number|nr|slides?|trays?|roll|box|carousel|page|p"
+    "no|number|nr|slides?|trays?|roll|box|carousel|page|p|hotel|room|house|flat|hall|gate|pier"
 )
 _RE_NUMBER_BEFORE = re.compile(rf"(?:^|[^A-Za-z])(?:{_STREET})\.?\s*#?\s*$|#\s*$", _F)
 _RE_NUMBER_AFTER = re.compile(
-    r"\s*(?:st|street|ave|avenue|rd|road|blvd|drive|lane|way|court)\b", _F
+    r"\s*(?:[A-Za-z]+\s+){0,2}(?:st|street|ave|avenue|rd|road|blvd|drive|lane|way|court)\b", _F
 )
-_RE_SEASON = re.compile(r"\b(?P<s>spring|summer|fall|autumn|winter)\b", _F)
 
 
 @dataclass(frozen=True)
@@ -139,6 +154,8 @@ class _Found:
     spans: list[tuple[Pick, ...]] = field(default_factory=list)  # months across a year boundary
     decades: list[int] = field(default_factory=list)
     seasons: list[str] = field(default_factory=list)
+    doubtful: list[int] = field(default_factory=list)  # a house number or a name like Hotel 2000
+    loose_seasons: list[str] = field(default_factory=list)  # not next to a year: words, not dates
     notes: list[str] = field(default_factory=list)
 
 
@@ -373,6 +390,15 @@ def _scan_ranges(text: str, found: _Found, hi: int) -> str:
     return _blank(_RE_SHORT_RANGE, text, lambda m: _take_short_range(found, hi, m))
 
 
+def _take_month_short(found: _Found, hi: int, m: re.Match[str]) -> bool:
+    month, year = _month_no(m["m"]), _short_year(int(m["y"]), hi)
+    if month is None or year is None:
+        return False
+    _note_name(found, m["m"])
+    found.singles.append((year, month))
+    return True
+
+
 def _scan_singles(text: str, found: _Found, hi: int) -> str:
     def month_year(m: re.Match[str]) -> bool:
         month = _month_no(m["m"])
@@ -402,7 +428,10 @@ def _scan_singles(text: str, found: _Found, hi: int) -> str:
         return True
 
     text = _blank(_RE_MON_YEAR, text, month_year)
+    text = _blank(_RE_MON_COMMA_YEAR, text, month_year)
+    text = _blank(_RE_MON_SHORT_YEAR, text, lambda m: _take_month_short(found, hi, m))
     text = _blank(_RE_YEAR_MON, text, month_year)
+    text = _blank(_RE_YEAR_COMMA_MON, text, month_year)
     text = _blank(_RE_NUM_YM, text, numeric)
     text = _blank(_RE_NUM_MY, text, numeric)
     text = _blank(_RE_SHORT_YEAR, text, short)
@@ -412,21 +441,35 @@ def _scan_singles(text: str, found: _Found, hi: int) -> str:
     def plain(m: re.Match[str]) -> bool:
         before = text[max(0, m.start() - 20) : m.start()]
         if _RE_NUMBER_BEFORE.search(before) or _RE_NUMBER_AFTER.match(text, m.end()):
-            found.notes.append("a number in the text was read as a year")
+            found.doubtful.append(int(m["y"]))  # a year only if nothing else is (see _scan)
+            return False
         found.singles.append((int(m["y"]), None))
         return True
 
     return _blank(_RE_YEAR, text, plain)
 
 
-def _scan(text: str, hi: int) -> _Found:
+def _take_season(found: _Found, m: re.Match[str]) -> bool:
+    found.seasons.append(m["s"].lower())
+    return True
+
+
+def _scan(text: str, hi: int) -> tuple[_Found, str]:
+    """What ``text`` says about dates, and ``text`` with every date word that was used blanked."""
     found = _Found()
     text = _scan_decades(text, found, hi)
     text = _scan_days(text, found)
+    text = _blank(_RE_SEASON_YEAR, text, lambda m: _take_season(found, m))
     text = _scan_ranges(text, found, hi)
     text = _scan_singles(text, found, hi)
-    found.seasons.extend(m["s"].lower() for m in _RE_SEASON.finditer(text))
-    return found
+    if found.doubtful and not (found.singles or found.groups or found.month_ranges or found.spans):
+        found.singles.extend((year, None) for year in found.doubtful)
+        found.notes.append("a number in the text was read as a year")
+    elif found.doubtful:
+        numbers = _years_text(sorted(set(found.doubtful)))
+        found.notes.append(f"{numbers} looks like a number in a name or address, not a year")
+    found.loose_seasons.extend(m["s"].lower() for m in _RE_SEASON.finditer(text))
+    return found, text
 
 
 def _years_text(years: list[int]) -> str:
@@ -544,9 +587,24 @@ def _no_year(found: _Found, hi: int, notes: list[str]) -> tuple[None, list[Pick]
             f"the {decades[0]}s is a decade, too broad for one date: pick one year from the choices"
         )
         return None, [(y, None) for y in years], notes
-    elif found.seasons:
-        notes.append(f"{found.seasons[0]} found but no year, so no date was guessed")
+    elif found.seasons or found.loose_seasons:
+        season = (found.seasons or found.loose_seasons)[0]
+        notes.append(f"{season} found but no year, so no date was guessed")
     return None, [], notes
+
+
+def _years_said(found: _Found) -> list[int]:
+    singles = [y for y, _ in found.singles] + [y for y, _ in found.month_ranges]
+    return singles + sorted({y for span in found.spans for y, _ in span})
+
+
+def _group_used(found: _Found) -> tuple[str, int, int] | None:
+    """The one range or "or" of years the date is read from, when it holds every year said."""
+    if len(found.groups) == 1:
+        group = found.groups[0]
+        if all(group[1] <= y <= group[2] for y in _years_said(found)):
+            return group
+    return None
 
 
 def _decide(found: _Found, hi: int) -> tuple[Pick | None, list[Pick], list[str]]:
@@ -554,9 +612,7 @@ def _decide(found: _Found, hi: int) -> tuple[Pick | None, list[Pick], list[str]]
     singles = [y for y, _ in found.singles] + [y for y, _ in found.month_ranges]
     span_years = {y for span in found.spans for y, _ in span}
     singles += sorted(span_years)
-    if len(found.groups) == 1 and all(
-        found.groups[0][1] <= y <= found.groups[0][2] for y in singles
-    ):
+    if _group_used(found) is not None:
         result = _from_group(found.groups[0], hi, notes)
         if found.seasons:
             result[2].append(_season_with_range(found.seasons))
@@ -601,17 +657,50 @@ def _description(text: str) -> tuple[str, list[str]]:
     return flat[:MAX_DESCRIPTION].rstrip(), [f"description cut to {MAX_DESCRIPTION} characters"]
 
 
+@dataclass(frozen=True)
+class Reading:
+    """One reading of the typed text: the guess for the form, and what a folder name needs."""
+
+    guess: BatchGuess
+    scanned: str = ""  # the text read for dates: one line, a line break kept as " ; "
+    rest: str = ""  # ``scanned`` with every date word that was used blanked out
+    years: tuple[int, int] | None = None  # the range or "or" of years the date was read from
+    season: str = ""  # the one season said next to the year, if any
+
+
+def _flat(text: str) -> str:
+    lines = (" ".join(line.split()) for line in unicodedata.normalize("NFC", text).splitlines())
+    return " ; ".join(line for line in lines if line)
+
+
+def read_text(text: str, *, this_year: int) -> Reading:
+    """Read what the owner typed once, for the form's guess and the folder name. Never raises."""
+    if not isinstance(text, str):
+        return Reading(BatchGuess("", None))
+    head = text[: MAX_SCAN_CHARS * 4]  # a huge paste must not cost a keystroke
+    flat = _flat(head)
+    if not flat:
+        return Reading(BatchGuess("", None))
+    hi = this_year - LATEST_YEAR_BACK
+    found, rest = _scan(flat[:MAX_SCAN_CHARS], hi)
+    group, seasons = _group_used(found), set(found.seasons)
+    return Reading(
+        _guess(text, head, flat, found, hi),
+        flat[:MAX_SCAN_CHARS],
+        rest,
+        group[1:] if group is not None else None,
+        seasons.pop() if len(seasons) == 1 else "",
+    )
+
+
 def guess_batch(text: str, *, this_year: int) -> BatchGuess:
     """Propose a description and an estimated date from what the owner typed. Never raises."""
-    if not isinstance(text, str):
-        return BatchGuess("", None)
-    head = text[: MAX_SCAN_CHARS * 4]  # a huge paste must not cost a keystroke
-    flat = " ".join(unicodedata.normalize("NFC", head).split())
-    if not flat:
-        return BatchGuess("", None)
+    return read_text(text, this_year=this_year).guess
+
+
+def _guess(text: str, head: str, flat: str, found: _Found, hi: int) -> BatchGuess:
     description, cut = _description(head)
-    hi = this_year - LATEST_YEAR_BACK
-    default, picks, notes = _decide(_scan(flat[:MAX_SCAN_CHARS], hi), hi)
+    default, picks, notes = _decide(found, hi)
     date = _estimate(default) if default is not None else None
     alternatives = tuple(e for e in map(_estimate, picks) if e is not None)
     if date is None and not alternatives and not notes:

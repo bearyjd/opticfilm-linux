@@ -1,0 +1,338 @@
+"""The new-batch form's quick path: a remembered base directory, one description, one click.
+
+Every folder name here is invented. Nothing touches hardware: the scanner is ``switch_rig``'s fake.
+Set OPTICFILM_SCREENSHOT_DIR to keep the screenshots the last test takes.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.qt
+pytest.importorskip("PySide6")
+
+import test_qt_smoke as smoke
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtTest import QTest
+from switch_rig import Form, Rig, saved, url
+
+from opticfilm_linux.app import quick_batch
+from opticfilm_linux.app.prefs import LAST_ALBUM_KEY, LAST_BOX_KEY
+from opticfilm_linux.scanner.base import ScannerStatus
+
+qapp = smoke.qapp
+DESCRIPTION = "Summer 1974, Lake Como, Anna and Peter"
+FOLDER = "summer-74-lake-como+anna+peter"
+
+
+@pytest.fixture(autouse=True)
+def _pytest_folders_count_as_kept(monkeypatch):
+    """pytest's folders are under /tmp, which the real check refuses for working scans."""
+    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", ())
+
+
+@pytest.fixture
+def make(qapp, sweep600_dir, tmp_path):
+    rigs = []
+
+    def build(base=None, work=None, *, box_folders=False, status=ScannerStatus.READY, prefs=None):
+        prefs = prefs or smoke.manual_export_prefs()
+        if base is not None:
+            quick_batch.remember_places(prefs, base, work, box_folders=box_folders)
+        rigs.append(Rig(sweep600_dir, prefs))
+        rigs[-1].status = status
+        return rigs[-1]
+
+    yield build
+    for rig in rigs:
+        rig.close()
+
+
+@pytest.fixture
+def base(tmp_path) -> Path:
+    path = tmp_path / "library"
+    path.mkdir()
+    return path
+
+
+def describe(rig, text=DESCRIPTION) -> Form:
+    form = Form(rig)
+    form.set("newBatchKnow", text)
+    return form
+
+
+def click(form) -> None:
+    assert QMetaObject.invokeMethod(form.find("createBatch"), "click")
+
+
+def test_without_a_base_directory_the_full_form_stays(make):
+    rig = make()
+    form = Form(rig)
+    assert form.page.property("quick") is False
+    assert form.get("newBatchCollection", "visible") is True
+    assert form.get("newBatchBox", "visible") is True
+    assert form.get("createBatch") == "Create batch"
+    assert form.get("newBatchMoreOptions", "visible") is False
+
+
+def test_choosing_a_base_directory_is_remembered_and_shortens_the_form(make, base):
+    rig = make()
+    form = Form(rig)
+    rig.bridge.rememberPlaces(url(base), "", False)
+    rig.wait(lambda: form.page.property("quick") is True)
+    assert quick_batch.remembered_places(rig.prefs)[0] == base
+    assert form.get("newBatchCollection", "visible") is False
+    assert form.get("newBatchMoreOptions", "visible") is True
+    assert str(base) in form.get("newBatchLibraryPath")
+
+
+def test_the_description_names_the_folder_and_fills_description_and_date(make, base):
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    assert form.get("newBatchDescription") == DESCRIPTION
+    assert form.get("newBatchYear") == "1974"
+    export = form.get("newBatchExportPath")
+    assert export == str(base / FOLDER)
+    work = quick_batch.default_work_folder(base) / FOLDER
+    assert form.get("newBatchWorkPath") == str(work)
+
+
+def test_a_folder_name_edited_by_hand_no_longer_follows_the_description(make, base):
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    form.set("newBatchName", "My Own + Name")
+    form.set("newBatchKnow", "Bergen in October 1972")
+    rig.settle(0.2)
+    assert form.get("newBatchName") == "My Own + Name"  # kept exactly, never normalised
+    assert form.get("newBatchExportPath") == str(base / "My Own + Name")
+
+
+def test_a_typed_description_is_never_replaced(make, base):
+    rig = make(base)
+    form = Form(rig)
+    form.set("newBatchDescription", "Typed by hand")
+    form.set("newBatchKnow", DESCRIPTION)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    assert form.get("newBatchDescription") == "Typed by hand"
+
+
+def test_an_existing_folder_must_be_confirmed(make, base):
+    (base / FOLDER).mkdir()
+    (base / FOLDER / "0001.jpg").write_bytes(b"x")
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: "holds 1 file" in form.get("newBatchFolderNote"))
+    assert form.get("newBatchUseExisting", "visible") is True
+    assert form.get("createBatch", "enabled") is False
+    assert QMetaObject.invokeMethod(form.find("newBatchUseExisting"), "click")
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    form.set("newBatchName", "oct-72-bergen")  # a different name needs no confirmation
+    rig.wait(lambda: form.get("newBatchFolderNote") == "")
+    assert form.get("newBatchUseExisting", "visible") is False
+
+
+def test_a_confirmation_holds_for_one_base_directory_and_name_only(make, base, tmp_path):
+    other = tmp_path / "other"
+    for root in (base, other):
+        (root / FOLDER).mkdir(parents=True)
+        (root / FOLDER / "1.jpg").write_bytes(b"x")
+        (root / "oct-72-bergen").mkdir()
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchUseExisting", "visible") is True)
+    assert QMetaObject.invokeMethod(form.find("newBatchUseExisting"), "click")
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    form.set("newBatchName", "oct-72-bergen")  # exists too: asks again, and the tick says so
+    rig.wait(lambda: "already exists" in form.get("newBatchFolderNote"))
+    assert form.get("newBatchUseExisting", "checked") is False
+    assert form.get("createBatch", "enabled") is False
+    form.set("newBatchName", FOLDER)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    rig.bridge.rememberPlaces(url(other), "", False)  # the same name in another base directory
+    rig.wait(lambda: form.get("newBatchExportPath") == str(other / FOLDER))
+    rig.wait(lambda: "already exists" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
+    assert form.get("newBatchUseExisting", "checked") is False
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_the_description_box_has_the_keys_on_a_fresh_form(make, base):
+    rig = make(base)
+    form = Form(rig)
+    rig.wait(lambda: form.get("newBatchKnow", "activeFocus") is True)
+
+
+def test_a_file_in_the_way_blocks_the_create(make, base):
+    (base / FOLDER).write_bytes(b"x")
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchFolderNote").startswith("A file with this name"))
+    assert form.get("newBatchUseExisting", "visible") is False
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_working_scans_inside_the_library_are_refused(make, base):
+    rig = make(base, base / "scans")
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchPlanProblem") == quick_batch.INSIDE_LIBRARY)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_one_click_creates_everything_and_scans_once(make, base, tmp_path):
+    work = tmp_path / "scans"
+    rig = make(base, work)
+    form = describe(rig)
+    assert form.get("createBatch") == "Create and scan"
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.scans == 1 and rig.bridge.trays.rowCount() == 1)
+    rig.settle()
+    assert rig.scans == 1
+    assert rig.bridge._state.batch_dir == work / FOLDER
+    manifest = saved(work / FOLDER)
+    assert manifest["name"] == FOLDER
+    assert manifest["defaults"]["export_dir"] == str(base / FOLDER)
+    assert (manifest["description"], manifest["date"]) == (DESCRIPTION, "1974")
+    assert not (base / FOLDER / "batch.json").exists()  # the library holds JPEGs only
+    assert quick_batch.remembered_places(rig.prefs)[:2] == (base, work)
+
+
+def test_box_and_section_folders_file_under_the_collection(make, base, tmp_path):
+    work = tmp_path / "scans"
+    rig = make(base, work, box_folders=True)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchBox", "visible") is True)
+    rig.wait(lambda: form.get("newBatchExportPath").startswith(str(base / FOLDER / "box-")))
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.scans == 1)
+    manifest = saved(work / FOLDER)
+    assert manifest["defaults"]["export_dir"] == str(base)
+    assert manifest["collection"] == FOLDER
+
+
+def test_a_scanner_that_is_not_ready_only_creates(make, base, tmp_path):
+    rig = make(base, tmp_path / "scans", status=ScannerStatus.NOT_READY)
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: "nothing was scanned" in rig.bridge.bannerMessage)
+    rig.settle()
+    assert rig.scans == 0
+    assert rig.bridge._state.batch_dir == tmp_path / "scans" / FOLDER
+
+
+@pytest.mark.parametrize(
+    "key, modifiers",
+    [
+        (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
+    ],
+)
+def test_enter_never_creates_and_scans(make, base, tmp_path, key, modifiers):
+    rig = make(base, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    form.find("createBatch").forceActiveFocus()
+    for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+        QCoreApplication.sendEvent(rig.root, QKeyEvent(kind, key, modifiers, "\r"))
+    QTest.qWait(30)
+    rig.settle()
+    assert rig.scans == 0 and not rig.bridge.hasBatch
+    assert not (tmp_path / "scans" / FOLDER).exists()
+
+
+def test_more_options_shows_the_rest_of_the_form(make, base):
+    rig = make(base)
+    form = Form(rig)
+    assert form.get("newBatchDpi", "visible") is False
+    form.set("newBatchMoreOptions", True, "checked")
+    rig.wait(lambda: form.get("newBatchDpi", "visible") is True)
+    assert form.get("newBatchBoxFolders", "visible") is True
+    assert form.get("newBatchKeepRaw", "visible") is True
+
+
+def test_screenshots(make, base, tmp_path):
+    """Fresh start, filled in, and a folder that exists: rendered offscreen."""
+    out = os.environ.get("OPTICFILM_SCREENSHOT_DIR")
+    (base / "oct-72-bergen").mkdir()
+    (base / "oct-72-bergen" / "0001.jpg").write_bytes(b"x")
+    rig = make(base, tmp_path / "scans")
+    rig.root.resize(1100, 900)
+    form = Form(rig)
+    shots = {"fresh": None}
+    QTest.qWait(200)
+    shots["fresh"] = rig.root.grabWindow()
+    form.set("newBatchKnow", DESCRIPTION)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    QTest.qWait(200)
+    shots["filled"] = rig.root.grabWindow()
+    form.set("newBatchKnow", "Bergen in October 1972")
+    rig.wait(lambda: "holds 1 file" in form.get("newBatchFolderNote"))
+    QTest.qWait(200)
+    shots["exists"] = rig.root.grabWindow()
+    for name, image in shots.items():
+        assert not image.isNull(), name
+        if out:
+            image.save(str(Path(out) / f"quick-form-{name}.png"))
+
+
+# --- review of #181 ---
+
+
+def test_hidden_fields_never_carry_an_earlier_batchs_values(make, base, tmp_path):
+    prefs = smoke.manual_export_prefs()
+    prefs.set(LAST_ALBUM_KEY, "Old album")
+    prefs.set(LAST_BOX_KEY, "7")
+    rig = make(base, tmp_path / "scans", prefs=prefs)
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.bridge.hasBatch)
+    manifest = saved(tmp_path / "scans" / FOLDER)
+    assert manifest.get("album", "") == "" and manifest.get("box", 1) == 1
+
+
+def test_a_missing_base_blocks_create_with_a_plain_message(make, tmp_path):
+    gone = tmp_path / "drive" / "slides"  # the drive is unplugged
+    rig = make(gone, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: "is not there" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_a_base_gone_after_the_check_is_refused_at_create(make, base, tmp_path):
+    rig = make(base, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    base.rename(tmp_path / "unplugged")
+    click(form)
+    rig.wait(lambda: "is not there" in rig.bridge.bannerMessage)
+    assert not (tmp_path / "scans" / FOLDER).exists() and rig.scans == 0
+
+
+def test_spaces_around_the_name_find_the_existing_folder(make, base):
+    (base / FOLDER).mkdir()
+    (base / FOLDER / "0001.jpg").write_bytes(b"x")
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    form.set("newBatchName", f"  {FOLDER} ")
+    rig.wait(lambda: "holds 1 file" in form.get("newBatchFolderNote"))
+    assert form.get("newBatchExportPath") == str(base / FOLDER)
+
+
+def test_describing_first_and_choosing_the_base_after_fills_everything(make, base):
+    rig = make()
+    form = describe(rig)
+    rig.bridge.rememberPlaces(url(base), "", False)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    assert form.get("newBatchDescription") == DESCRIPTION
+    assert form.get("newBatchYear") == "1974"
+    rig.wait(lambda: form.find("newBatchKnow").property("activeFocus") is True)

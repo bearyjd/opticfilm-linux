@@ -476,7 +476,7 @@ def test_a_house_number_style_year_is_kept_with_a_note():
 @pytest.mark.parametrize(
     ("text", "date", "needle"),
     [
-        ("1974/75", E(1974), "1974/75"),
+        ("1974/75", E(1974), "range of years 1974-1975"),  # a slash between years: a range
         ("1.1.1974", E(1974, 1), "dropped"),
         ("31.12.1974", E(1974, 12), "dropped"),
         ("2/30/1974", E(1974), "not a real date"),

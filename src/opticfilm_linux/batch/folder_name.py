@@ -1,0 +1,114 @@
+"""A folder name proposed from what the owner typed about a collection.
+
+The owner's convention: the date first, then the topics joined by ``+``, the words of a topic
+joined by ``-``, all lower case: "Summer 1974, Lake Como, Anna and Peter" becomes
+``summer-74-lake-como+anna+peter``, and a name already written that way comes back unchanged.
+
+- Date: read once, by ``guess.read_text``, the same reading that fills the form's date, so the
+  folder and the saved date always agree. ``mon-YY`` for a year and month, ``season-YY`` for a
+  season said next to the year, ``YY-YY`` for a range of years, the full year for a year alone.
+  No date read means no prefix, and then every word stays as typed: when the reading is unsure
+  ("1970s", two years that are not a range), nothing is turned into a date.
+- Topics: split at commas, semicolons, colons, line breaks, "+", "&", "and", "or", and a slash
+  between words. A preposition left dangling at either end of a topic ("Bergen in") is dropped.
+- Words: any character that is not a letter, digit or combining mark separates words
+  ("Smith-Jones", "St.Moritz"), so no separator, dot or control character reaches the name; an
+  apostrophe is dropped ("Grandma's" is ``grandmas``). Letters outside ASCII are kept.
+
+Pure and deterministic, never raises; the result is only a proposal for an editable field.
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from opticfilm_linux.batch.guess import Reading, read_text
+from opticfilm_linux.batch.metadata import EstimatedDate
+
+MAX_FOLDER = 64
+MAX_BYTES = 200
+
+MONTH_LABELS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_SEASON_LABELS = {"autumn": "fall"}
+_DANGLING = frozenset("in at on of from during around circa ca and or the".split())
+_TOPIC_BREAK = re.compile(r"[,;:+&\n\r]|(?<!\d)/|/(?!\d)|\band\b|\bor\b", re.IGNORECASE)
+_APOSTROPHES = "'’"
+
+
+@dataclass(frozen=True)
+class FolderReading:
+    name: str  # the proposed folder name, "" when nothing usable was typed
+    date: EstimatedDate | None  # the date the form saves, from the same reading
+
+
+def _words(topic: str) -> list[str]:
+    words, current = [], []
+    for ch in topic:
+        if ch in _APOSTROPHES:
+            continue
+        if unicodedata.category(ch)[0] in "LNM":
+            current.append(ch)
+        elif current:
+            words.append("".join(current).lower())
+            current = []
+    if current:
+        words.append("".join(current).lower())
+    return words
+
+
+def _strip_dangling(words: list[str]) -> list[str]:
+    while words and words[0] in _DANGLING:
+        words = words[1:]
+    while words and words[-1] in _DANGLING:
+        words = words[:-1]
+    return words
+
+
+def _prefix(reading: Reading) -> str:
+    date = reading.guess.date
+    if date is None:
+        return ""
+    if reading.years is not None:
+        first, last = reading.years
+        return f"{first % 100:02d}-{last % 100:02d}"
+    short = f"{date.year % 100:02d}"
+    if date.month is not None:
+        return f"{MONTH_LABELS[date.month - 1]}-{short}"
+    if reading.season:
+        return f"{_SEASON_LABELS.get(reading.season, reading.season)}-{short}"
+    return str(date.year)
+
+
+def _fits(name: str) -> bool:
+    return len(name) <= MAX_FOLDER and len(name.encode("utf-8")) <= MAX_BYTES
+
+
+def _cap(name: str) -> str:
+    if _fits(name):
+        return name
+    head = name[:MAX_FOLDER]
+    while not _fits(head):
+        head = head[:-1]
+    cut = max(head.rfind("+"), head.rfind("-"))
+    return (head[:cut] if cut > 0 else head).rstrip("+-")
+
+
+def read_folder(text: str, *, this_year: int | None = None) -> FolderReading:
+    """The proposed folder name for ``text`` and the date the form saves, from one reading."""
+    year = this_year if this_year is not None else datetime.date.today().year
+    reading = read_text(text if isinstance(text, str) else "", this_year=year)
+    prefix = _prefix(reading)
+    words_from = reading.rest if prefix else reading.scanned  # unsure: every word as typed
+    plain = unicodedata.normalize("NFKC", words_from)  # "ﬁ" is fi, "①" is 1
+    topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
+    body = "+".join("-".join(words) for words in topics if words)
+    name = f"{prefix}-{body}" if prefix and body else prefix or body
+    return FolderReading(_cap(unicodedata.normalize("NFC", name).lstrip(".")), reading.guess.date)
+
+
+def folder_name(text: str, *, this_year: int | None = None) -> str:
+    """The proposed folder name for ``text``, or "" when nothing usable was typed."""
+    return read_folder(text, this_year=this_year).name
