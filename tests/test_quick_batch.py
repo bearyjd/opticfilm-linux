@@ -19,7 +19,6 @@ from opticfilm_linux.app.quick_batch import (
     remembered_places,
 )
 
-
 REAL_PLACE_PROBLEM = work_area.place_problem  # before conftest replaces it for each test
 
 

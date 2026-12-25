@@ -137,6 +137,25 @@ def test_a_corrected_date_never_changes_a_typed_folder_name(make, base):
     assert form.get("newBatchName") == "ann-and-the-party"
 
 
+def test_a_folder_name_cut_to_fit_says_so_until_the_owner_edits_it(make, base):
+    text = "Summer 1974, " + ", ".join(f"Topic number {n}" for n in range(30))
+    rig = make(base)
+    form = describe(rig, text)
+    rig.wait(lambda: "shortened" in form.get("newBatchFolderNote"))
+    assert len(form.get("newBatchName")) <= quick_batch.MAX_FOLDER
+    form.set("newBatchName", "summer-74-topics")
+    rig.wait(lambda: "shortened" not in form.get("newBatchFolderNote"))
+
+
+def test_a_name_that_fits_is_proposed_whole_without_a_note(make, base):
+    text = "Summer 1974, " + ", ".join(f"topic {n}" for n in range(12))
+    rig = make(base)
+    form = describe(rig, text)
+    rig.wait(lambda: form.get("newBatchName").endswith("+topic-11"))
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    assert form.get("newBatchFolderNote") == ""
+
+
 def test_a_typed_description_is_never_replaced(make, base):
     rig = make(base)
     form = Form(rig)

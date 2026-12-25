@@ -10,7 +10,9 @@ joined by ``-``, all lower case: "Summer 1974, Lake Como, Anna and Peter" become
   year alone; four digits where two could be 19YY or 20YY. What the date stands for is taken
   out of the words once; everything else, other years included, stays. No date saved means no
   prefix, and then every word stays as typed.
-- A name already in the convention ("summer-1974-harbor-1974+ann+bob") is kept byte for byte.
+- A name already in the convention ("summer-1974-harbor-1974+ann+bob") is kept byte for byte,
+  however long: the form refuses one over its limits and says why.
+- Any other name longer than the form takes is cut at a separator, and ``cut`` says so.
 - Topics: split at commas, semicolons, colons, line breaks, "+", "&", "and", "or", and a slash
   between words. A preposition left dangling at either end of a topic ("Bergen in") is dropped.
 - Words: any character that is not a letter, digit or combining mark separates words
@@ -30,7 +32,7 @@ from dataclasses import dataclass
 from opticfilm_linux.batch.guess import Reading, read_text
 from opticfilm_linux.batch.metadata import LATEST_YEAR_BACK, EstimatedDate
 
-MAX_FOLDER = 64
+MAX_FOLDER = 120  # the form's own limits (quick_batch takes them from here)
 MAX_BYTES = 200
 
 MONTH_LABELS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -44,6 +46,7 @@ _APOSTROPHES = "'’"
 class FolderReading:
     name: str  # the proposed folder name, "" when nothing usable was typed
     date: EstimatedDate | None  # the date the form saves, from the same reading
+    cut: bool = False  # words were left out to fit the limits: the form says so
 
 
 def _words(topic: str) -> list[str]:
@@ -123,8 +126,8 @@ def read_folder(text: str, *, this_year: int | None = None, date=_GUESSED) -> Fo
     ``date`` is the date the form will save when the owner changed it (None: no date)."""
     year = this_year if this_year is not None else datetime.date.today().year
     reading = read_text(text if isinstance(text, str) else "", this_year=year)
-    if reading.kept:  # already in the convention: as typed
-        return FolderReading(_cap(reading.scanned), reading.guess.date)
+    if reading.kept:  # the owner's own name: as typed; the form refuses one it cannot take
+        return FolderReading(reading.scanned, reading.guess.date)
     if date is _GUESSED or date == reading.guess.date:
         date = reading.guess.date
         prefix, rest = _prefix(reading, year - LATEST_YEAR_BACK), reading.rest
@@ -133,9 +136,9 @@ def read_folder(text: str, *, this_year: int | None = None, date=_GUESSED) -> Fo
     plain = unicodedata.normalize("NFKC", rest)  # "ﬁ" is fi, "①" is 1
     topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
     body = "+".join("-".join(words) for words in topics if words)
-    name = f"{prefix}-{body}" if prefix and body else prefix or body
-    name = _cap(unicodedata.normalize("NFC", name).lstrip("."))
-    return FolderReading(_unambiguous(name, date, year), date)
+    whole = unicodedata.normalize("NFC", f"{prefix}-{body}" if prefix and body else prefix or body)
+    name = _cap(whole.lstrip("."))
+    return FolderReading(_unambiguous(name, date, year), date, cut=name != whole.lstrip("."))
 
 
 def _unambiguous(name: str, date: EstimatedDate | None, year: int) -> str:
