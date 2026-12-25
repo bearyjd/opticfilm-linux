@@ -6,9 +6,11 @@ joined by ``-``, all lower case: "Summer 1974, Lake Como, Anna and Peter" become
 
 - Date: read once, by ``guess.read_text``, the same reading that fills the form's date, so the
   folder and the saved date always agree. ``mon-YY`` for a year and month, ``season-YY`` for a
-  season said next to the year, ``YY-YY`` for a range of years, the full year for a year alone.
-  No date read means no prefix, and then every word stays as typed: when the reading is unsure
-  ("1970s", two years that are not a range), nothing is turned into a date.
+  season said directly before the year, ``YY-YY`` for a range of years, the full year for a
+  year alone; four digits where two could be 19YY or 20YY. What the date stands for is taken
+  out of the words once; everything else, other years included, stays. No date saved means no
+  prefix, and then every word stays as typed.
+- A name already in the convention ("summer-1974-harbor-1974+ann+bob") is kept byte for byte.
 - Topics: split at commas, semicolons, colons, line breaks, "+", "&", "and", "or", and a slash
   between words. A preposition left dangling at either end of a topic ("Bergen in") is dropped.
 - Words: any character that is not a letter, digit or combining mark separates words
@@ -26,7 +28,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from opticfilm_linux.batch.guess import Reading, read_text
-from opticfilm_linux.batch.metadata import EstimatedDate
+from opticfilm_linux.batch.metadata import LATEST_YEAR_BACK, EstimatedDate
 
 MAX_FOLDER = 64
 MAX_BYTES = 200
@@ -67,18 +69,23 @@ def _strip_dangling(words: list[str]) -> list[str]:
     return words
 
 
-def _prefix(reading: Reading) -> str:
+def _two_digits(year: int, hi: int) -> str:
+    """``72`` when it can only be read back as 1972, else the full year (``2005``)."""
+    return f"{year % 100:02d}" if year < 2000 and 2000 + year % 100 > hi else str(year)
+
+
+def _prefix(reading: Reading, hi: int) -> str:
     date = reading.guess.date
     if date is None:
         return ""
     if reading.years is not None:
         first, last = reading.years
         return f"{first % 100:02d}-{last % 100:02d}"
-    short = f"{date.year % 100:02d}"
     if date.month is not None:
-        return f"{MONTH_LABELS[date.month - 1]}-{short}"
+        return f"{MONTH_LABELS[date.month - 1]}-{_two_digits(date.year, hi)}"
     if reading.season:
-        return f"{_SEASON_LABELS.get(reading.season, reading.season)}-{short}"
+        season = _SEASON_LABELS.get(reading.season, reading.season)
+        return f"{season}-{_two_digits(date.year, hi)}"
     return str(date.year)
 
 
@@ -100,9 +107,10 @@ def read_folder(text: str, *, this_year: int | None = None) -> FolderReading:
     """The proposed folder name for ``text`` and the date the form saves, from one reading."""
     year = this_year if this_year is not None else datetime.date.today().year
     reading = read_text(text if isinstance(text, str) else "", this_year=year)
-    prefix = _prefix(reading)
-    words_from = reading.rest if prefix else reading.scanned  # unsure: every word as typed
-    plain = unicodedata.normalize("NFKC", words_from)  # "ﬁ" is fi, "①" is 1
+    if reading.kept:  # already in the convention: as typed
+        return FolderReading(_cap(reading.scanned), reading.guess.date)
+    prefix = _prefix(reading, year - LATEST_YEAR_BACK)
+    plain = unicodedata.normalize("NFKC", reading.rest)  # "ﬁ" is fi, "①" is 1
     topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
     body = "+".join("-".join(words) for words in topics if words)
     name = f"{prefix}-{body}" if prefix and body else prefix or body
