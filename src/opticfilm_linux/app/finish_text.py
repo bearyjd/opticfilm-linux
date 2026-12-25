@@ -23,6 +23,30 @@ DONE = (
     "Collection finished. Removed {size} of working scans. A slide can now only be changed by "
     "scanning it again."
 )
+# A quick-path batch: its whole working-scans folder goes, only the pictures remain
+READY_FOLDER = (
+    "Every slide is decided and every exported file matches what was written. Finishing "
+    "removes this collection's working-scans folder (raw scans, previews and the batch file), "
+    "so only the pictures remain, with a small hidden record of the batch "
+    "(.opticfilm-batch.json). After that a slide can only be changed by scanning it again."
+)
+REMAINING_FOLDER = (
+    "This collection is finished, but its working-scans folder is still there. This removes "
+    "it, so only the pictures remain, with a small hidden record of the batch."
+)
+DONE_FOLDER = (
+    "Collection finished. Removed {size} of working scans. The working-scans folder goes next "
+    "and the collection closes."
+)
+FOLDER_KEPT_AFTER = "The working-scans folder stays until then."
+FOLDER_GONE = (
+    "Collection finished: only the pictures remain in {collection}, with a small hidden record "
+    "of the batch (.opticfilm-batch.json)."
+)
+FOLDER_KEPT = (
+    "The collection is finished, but its working-scans folder {folder} was kept: {reason}. "
+    "Open the batch and choose Finish collection again once that is sorted out."
+)
 CHECKING = "Checking every slide and exported file…"
 REMAINING = (
     "This collection is finished, but some of its working scans are still there. This removes "
@@ -52,16 +76,14 @@ def finish_text(state: AppState) -> str:
     if view is None:
         return ""
     if view.freed is not None:
-        return " ".join((DONE.format(size=bytes_text(view.freed)), *view.kept))
+        return _done_text(view)
     if view.checking:
         return CHECKING
     if view.running:
         return "Removing the working scans…"
     if view.problems:
         return "Nothing was removed:\n" + "\n".join(f"• {p}" for p in view.problems)
-    lead = (
-        REMAINING + _unlooked_note(view.unlooked) if view.remaining else _ready_text(view.unlooked)
-    )
+    lead = _remaining_text(view) if view.remaining else _ready_text(view.unlooked, view.folder)
     note = CHANGED if view.changed else ""
     lists = _rejected_text(view.rejected) + _only_earlier_text(view.only_earlier)
     return note + lead + lists + _rescanned_text(view.rescanned)
@@ -89,10 +111,25 @@ def _unlooked_note(unlooked: tuple[tuple[int, int], ...]) -> str:
     )
 
 
-def _ready_text(unlooked: tuple[tuple[int, int], ...]) -> str:
+def _ready_text(unlooked: tuple[tuple[int, int], ...], folder: bool = False) -> str:
+    if folder:
+        return READY_FOLDER + _unlooked_note(unlooked)
     if not unlooked:
         return READY
     return READY_UNLOOKED.format(count=len(unlooked), named=_by_tray(unlooked))
+
+
+def _remaining_text(view) -> str:
+    return (REMAINING_FOLDER if view.folder else REMAINING) + _unlooked_note(view.unlooked)
+
+
+def _done_text(view) -> str:
+    size = bytes_text(view.freed)
+    if not view.folder:
+        return " ".join((DONE.format(size=size), *view.kept))
+    if view.kept:
+        return " ".join((DONE.format(size=size), *view.kept, FOLDER_KEPT_AFTER))
+    return DONE_FOLDER.format(size=size)
 
 
 def _rescanned_text(rescanned: tuple[tuple[int, int], ...]) -> str:

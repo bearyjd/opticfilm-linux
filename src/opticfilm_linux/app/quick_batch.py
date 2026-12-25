@@ -31,10 +31,10 @@ from opticfilm_linux.app import work_area
 from opticfilm_linux.app.prefs import Prefs
 from opticfilm_linux.batch import folder_name
 from opticfilm_linux.batch.store import MANIFEST_FILE
+from opticfilm_linux.batch.working_folder import SKIP_MARKERS, WORK_SUBFOLDER
 
 log = logging.getLogger(__name__)
 
-WORK_SUBFOLDER = "working-scans"  # the one subfolder of the collection folder for working data
 MAX_FOLDER = folder_name.MAX_FOLDER
 MAX_FOLDER_BYTES = folder_name.MAX_BYTES  # a collection's limit too; file systems stop at 255
 TOO_MANY_BYTES = "This folder name is too long; shorten it."
@@ -45,10 +45,6 @@ PICTURES = (".jpg", ".jpeg", ".tif", ".tiff", ".png")
 CHANGE_BASE = "Choose another base directory."
 BOX_FOLDER_TOO_LONG = "With box and section folders the folder name can be at most 64 characters."
 
-# Files telling photo managers to skip the working-scans subfolder, so its previews are never
-# taken for the owner's pictures: GNOME LocalSearch (Tracker) and Nextcloud Memories honour
-# .nomedia, PhotoPrism .ppignore. digiKam and Immich honour no marker (see the PR).
-SKIP_MARKERS = ((".nomedia", ""), (".ppignore", "*\n"))
 
 # "quick/work_folder", remembered by earlier versions of this form, is read by nothing now
 LIBRARY_FOLDER_KEY = "quick/library_folder"

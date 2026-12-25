@@ -241,7 +241,7 @@ class StartBridge(QuickBridge):
         folder_name: str = "",
     ) -> None:
         """Slot lists are per holder slot, slot 1 first. ``folder_name`` (the quick path) overrides
-        ``name``'s and puts the batch in the app's work area."""
+        ``name``'s and marks the batch as one Finish collection cleans."""
         if self._create_running():
             return
         folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), folder_name or name)
@@ -268,7 +268,8 @@ class StartBridge(QuickBridge):
         self._create_started(ticket)
 
     def _quick_target(self, folder_name: str) -> dict[str, Any]:
-        """The quick path's base directory, checked again at create, and the app's work area."""
+        """The quick path's base directory, checked again at create; its batch is cleaned by
+        Finish collection."""
         quick = bool(folder_name)
         return {"library": self._remembered()[0] if quick else None, "work_area": quick}
 

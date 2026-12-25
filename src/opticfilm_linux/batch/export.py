@@ -686,7 +686,7 @@ def _check_blank_decisions(tray: TrayRecord) -> None:
 
 # Free space and automatic cleanup never touch a work-area collection: only Finish removes it
 WORK_AREA_UNFINISHED = (
-    "working scans in the app's work area are removed when you finish the collection"
+    "the working scans of a quick-path collection are removed when you finish the collection"
 )
 
 

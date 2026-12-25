@@ -8,8 +8,10 @@ sent, so an edit made a moment ago is stored first and no export or cleaning run
 import dataclasses
 import time
 
-from opticfilm_linux.app.state import FinishView
-from opticfilm_linux.batch import finish
+from opticfilm_linux.app.finish_text import FOLDER_GONE, FOLDER_KEPT
+from opticfilm_linux.app.prefs import forget_batch
+from opticfilm_linux.app.state import Banner, FinishView
+from opticfilm_linux.batch import finish, working_folder
 from opticfilm_linux.batch.store import BatchError
 from opticfilm_linux.scanner import interrupted
 from opticfilm_linux.scanner.base import ScannerStatus
@@ -81,6 +83,7 @@ class FinishCommands:
             token=token,
             changed=changed,
             shown_at=time.monotonic(),
+            folder=working_folder.collection_folder(store) is not None,
         )
         self._show_if_current(token, _with_shown(view, seen))
 
@@ -132,8 +135,35 @@ class FinishCommands:
             self._set(_finish=FinishView((stopped,), token=view.token))
             self._note_sweeps_left(store)
             raise
-        self._set(_finish=FinishView((), freed=result.freed, kept=result.kept, token=view.token))
+        done = FinishView(
+            (), freed=result.freed, kept=result.kept, token=view.token, folder=view.folder
+        )
+        self._set(_finish=done)
         self._note_sweeps_left(store)
+        if not result.kept and working_folder.collection_folder(store) is not None:
+            self._remove_working_folder(store.directory)
+
+    def _remove_working_folder(self, directory) -> None:
+        """After the go: close the finished batch and remove its working-scans folder, queued
+        behind every batch change already asked for, on the command worker (``_detach`` waits
+        for this jobs worker, so it cannot run here)."""
+
+        def job() -> None:
+            with self._lock:
+                session = self._session
+            if session is not None and session.store.directory == directory:
+                self._detach()  # another batch opened meanwhile stays open
+            try:
+                working_folder.remove(directory)
+            except working_folder.FolderKept as exc:
+                text = FOLDER_KEPT.format(folder=directory, reason=exc)
+            else:
+                text = FOLDER_GONE.format(collection=directory.parent)
+                if self._reopen_prefs is not None:  # nothing to reopen or list any more
+                    forget_batch(self._reopen_prefs(), directory)
+            self._set(_banner=Banner(text))
+
+        self._run_lifecycle(job, "Could not remove the working-scans folder")
 
     def _note_sweeps_left(self, store) -> None:
         """Whether recorded working scans are still on disk; reads the tray folders."""

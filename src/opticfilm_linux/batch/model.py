@@ -321,8 +321,9 @@ class BatchManifest:
     section: str = "a"
     section_size: int = 140
     description: str = ""
-    # In the app's own work area: its working scans are removed when the owner finishes the
-    # collection (batch/finish.py). Such a batch is manifest version 2, which older app versions
+    # A quick-path batch (in its collection folder's working-scans subfolder, or in the app's
+    # old work area): its working scans are removed when the owner finishes the collection
+    # (batch/finish.py). Such a batch is manifest version 2, which older app versions
     # refuse to open instead of dropping these fields.
     work_area: bool = False
     finished: bool = False  # the owner ended the collection; it takes no new scan

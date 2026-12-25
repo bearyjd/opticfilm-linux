@@ -1,18 +1,20 @@
-"""Finish a collection in the app's work area: the owner's approval to remove its working scans.
+"""Finish a quick-path collection: the owner's approval to remove its working scans.
 
 Finishing replaces the separate "free raw" approval for these batches. It removes nothing until
 every slide is decided and every accepted slide's export has been read back and matches its
 stored SHA-256; any doubt keeps everything and says why in plain words. The removal itself is the
 existing verified cleanup (``export.cleanup_raw``): only the raw sweep folders the batch records
 as its own, never the export folder, never by age, on start or for disk space. The batch file
-(labels, settings, export checksums, scan evidence) stays.
+(labels, settings, export checksums, scan evidence) stays for batches in the app's old work area.
+A batch in its collection folder's working-scans subfolder (owner, 2026-12-25) then loses that
+whole subfolder, keeping one hidden copy of the batch file (``batch/working_folder.py``).
 """
 
 import dataclasses
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from opticfilm_linux.batch import export
+from opticfilm_linux.batch import export, working_folder
 from opticfilm_linux.batch.cleanup_state import CleanupRefused
 from opticfilm_linux.batch.empty import is_empty_confirmed
 from opticfilm_linux.batch.export_contract import _unreviewed_flags
@@ -25,7 +27,7 @@ from opticfilm_linux.sweepstore import SweepFormatError, sweep_positions
 
 FINISHED = "This collection is finished; start a new one to scan more."
 NOT_WORK_AREA = (
-    "Only collections in the app's work area are cleaned by finishing; this batch keeps its "
+    "Only collections made on the quick path are cleaned by finishing; this batch keeps its "
     "working scans."
 )
 KEEP_RAW = "Keep raw scans is on, so the working scans are kept."
@@ -222,8 +224,11 @@ def _earlier_openings(store: BatchStore, tray: TrayRecord) -> set[int]:
 
 def sweeps_left(store: BatchStore) -> bool:
     """A finished collection with recorded sweep folders still on disk (a removal cut off, even
-    after its tray was marked removed): Finish is offered again. Reads the tray folders."""
+    after its tray was marked removed), or a quick-path collection's working-scans folder still
+    there: Finish is offered again. Reads the tray folders."""
     manifest = store.snapshot()
+    if working_folder.folder_left(store):
+        return True
     return (
         manifest.finished
         and not manifest.defaults.keep_raw

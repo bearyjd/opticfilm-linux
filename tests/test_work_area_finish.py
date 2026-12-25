@@ -13,11 +13,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from opticfilm_linux.app.quick_batch import SKIP_MARKERS
 from opticfilm_linux.batch import export, finish
 from opticfilm_linux.batch.cleanup_state import CleanupPolicyRefused
 from opticfilm_linux.batch.manifest import from_json, to_json
 from opticfilm_linux.batch.metadata import MetaOverride
 from opticfilm_linux.batch.model import (
+    BatchDefaults,
     EmptyConfirmation,
     SlideRecord,
     SlideStatus,
@@ -31,9 +33,11 @@ ACCEPTED, PENDING = SlideStatus.ACCEPTED, SlideStatus.PENDING
 
 
 @contextlib.contextmanager
-def ready_collection(tmp_path, monkeypatch):
-    """A work-area batch: tray 1 with slide 1 accepted and slide 2 rejected by the owner."""
-    with BatchStore.create(tmp_path / "work" / "trip", name="trip", work_area=True) as store:
+def ready_collection(tmp_path, monkeypatch, *, quick=False):
+    """A work-area batch: tray 1 with slide 1 accepted and slide 2 rejected by the owner. In the
+    app's old work area, or with ``quick`` in the collection folder's working-scans subfolder."""
+    directory = tmp_path / "library" / "trip" / "working-scans" if quick else None
+    with _created(directory or tmp_path / "work" / "trip", tmp_path, quick) as store:
         store.update(
             lambda m: dataclasses.replace(
                 m,
@@ -68,6 +72,15 @@ def ready_collection(tmp_path, monkeypatch):
         )
         (path,) = export.export_batch(store, tmp_path / "library" / "trip", "jpeg").written
         yield store, path
+
+
+def _created(directory, tmp_path, quick):
+    defaults = BatchDefaults(export_dir=str(tmp_path / "library" / "trip")) if quick else None
+    store = BatchStore.create(directory, name="trip", defaults=defaults, work_area=True)
+    if quick:
+        for name, text in SKIP_MARKERS:
+            (directory / name).write_text(text)
+    return store
 
 
 @pytest.fixture
@@ -247,7 +260,7 @@ def test_keep_raw_scans_wins(collection):
 
 def test_a_batch_outside_the_work_area_is_never_cleaned_by_finishing(tmp_path, monkeypatch):
     with BatchStore.create(tmp_path / "b", name="b") as store:
-        assert any("work area" in p for p in finish.finish_problems(store))
+        assert finish.NOT_WORK_AREA in finish.finish_problems(store)  # worded for the quick path
         with pytest.raises(finish.FinishRefused):
             finish.finish_collection(store)
 

@@ -122,6 +122,7 @@ class FinishView:
     changed: bool = False  # the go found something different from what was shown
     shown_at: float = 0.0  # monotonic time this check was shown; a go sooner is not a read
     only_earlier: tuple[tuple[int, int], ...] = ()  # (tray, slide) only an earlier scan holds
+    folder: bool = False  # a quick-path batch: its whole working-scans folder goes after the go
 
 
 LoadPhase = Literal["idle", "jogging", "await_reinsert", "loading", "done", "failed"]
@@ -334,7 +335,7 @@ class AppState:
     switch_carry: SwitchCarry | None = None  # only while no batch is open after a switch
     lifecycle_finished: int = 0  # batch changes finished, successful or not; see tickets
     created: Created | None = None  # the latest create that attached; kept after a close
-    work_area: bool = False  # the batch lives in the app's work area and is cleaned by finishing
+    work_area: bool = False  # a quick-path batch, cleaned by Finish collection
     finished: bool = False  # the owner finished the collection: no more scans
     finish_left: bool = False  # finished, but some working scans are still there
     finish: FinishView | None = None  # the Finish collection dialog's content

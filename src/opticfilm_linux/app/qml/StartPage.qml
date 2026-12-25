@@ -169,7 +169,7 @@ Kirigami.ScrollablePage {
             prefilled = true;
     }
     onAutomaticExportInputsChanged: bridge.checkAutomaticExport(...automaticExportInputs)
-    // A quick create picks a free folder in the work area itself, so no name is ever taken there
+    // On the quick path the folder check says when the working-scans subfolder holds a batch
     readonly property var batchNameInputs: [quick ? "" : batchParent, nameField.text]
     onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
