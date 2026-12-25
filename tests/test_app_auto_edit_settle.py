@@ -597,3 +597,57 @@ def test_a_failed_render_of_a_slide_set_aside_meanwhile_is_not_a_failure(store, 
     assert tray.auto == "blocked" and not tray.auto_failed, tray.auto_error
     assert "excluded slides 1" in tray.auto_error  # the owner's decision, not a failure
     assert set(_entries(store)) == _receipted(store, 1)
+
+
+def test_an_exported_slide_turned_and_turned_back_during_another_render_goes_pending(
+    store, monkeypatch
+):
+    """Slide 1 got its file, then a turn cleared it and a second turn put the settings back."""
+
+    def turn_and_turn_back(count, _position):
+        if count == 2:
+            apply_slide_settings(store, 1, 1, SlideSettings(rotation=180))
+            _previews_refreshed(store, 1)
+        if count == 3:
+            apply_slide_settings(store, 1, 1, SlideSettings(rotation=0))
+            _previews_refreshed(store, 1)
+
+    _rotating_render(monkeypatch, turn_and_turn_back)
+    _stay_verified(monkeypatch)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "pending" and not tray.auto_failed, tray.auto_error
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "verified", tray.auto_error
+    assert set(_entries(store)) == _receipted(store, 1)
+
+
+def test_a_slide_exported_earlier_turned_and_turned_back_during_a_later_export(store, monkeypatch):
+    """The tray came back for slide 3; slide 1, exported in the first pass, is turned and back."""
+
+    def edits(count, _position):
+        if count == 3:  # the first pass: slide 3 is turned while it renders
+            _turn(store, 1, 3)
+            _previews_refreshed(store, 1)
+        if count == 4:  # the second pass renders slide 3 again; slide 1 goes and comes back
+            apply_slide_settings(store, 1, 1, SlideSettings(rotation=180))
+            apply_slide_settings(store, 1, 1, SlideSettings(rotation=0))
+            _previews_refreshed(store, 1)
+
+    renders = _rotating_render(monkeypatch, edits)
+    _stay_verified(monkeypatch)
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    assert auto._tray(1).auto == "pending", auto._tray(1).auto_error
+    auto.run(1)
+    tray = auto._tray(1)
+    assert renders[3:] == [3], renders
+    assert tray.auto == "pending" and not tray.auto_failed, tray.auto_error
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "verified", tray.auto_error
+    assert set(_entries(store)) == _receipted(store, 1)

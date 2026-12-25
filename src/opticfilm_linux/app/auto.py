@@ -213,14 +213,12 @@ class AutoPipeline:
         if not defaults.export_dir:
             raise BatchError(MISSING_DESTINATION)
         started = self._render_inputs(number)
+        had_file = {s.position for s in self._tray(number).slides if s.exported}
         exported = self._export_slides(number, defaults)
         if exported is None:
             return False
-        errors, refused = exported
-        # A slide whose render inputs changed meanwhile was superseded, not failed; so was one
-        # the export refused as stale, even if an edit and its undo left the inputs as they were.
-        current = self._render_inputs(number)
-        edited = {p for p, inputs in current.items() if inputs != started.get(p)} | refused
+        errors, refused, written = exported
+        edited = self._edited(number, started, refused | had_file | written)
         errors = {p: e for p, e in errors.items() if p not in edited}
         if errors:
             outcome = self._failure_outcome(number, before)
@@ -238,11 +236,12 @@ class AutoPipeline:
         self._update(number, expected=expected, auto="exported")
         return True
 
-    def _export_slides(self, number: int, defaults) -> tuple[dict[int, str], set[int]] | None:
-        """Export each slide on its own: the errors by position and the positions refused as
-        stale, or None if cancelled."""
+    def _export_slides(self, number: int, defaults) -> tuple[dict, set[int], set[int]] | None:
+        """Export each slide on its own: the errors by position, the positions refused as stale
+        and those given a file, or None if cancelled."""
         errors: dict[int, str] = {}
         refused: set[int] = set()
+        written: set[int] = set()
         for slide in self._tray(number).slides:
             if self.cancel.is_set():
                 return None
@@ -258,9 +257,19 @@ class AutoPipeline:
                 if result.cancelled:
                     return None
                 refused.update(p for n, p in result.refused if n == number)
+                if result.written:
+                    written.add(slide.position)
             except Exception as exc:
                 errors[slide.position] = f"Slide {slide.position}: {exc}"
-        return errors, refused
+        return errors, refused, written
+
+    def _edited(self, number: int, started: dict[int, tuple], settled: set[int]) -> set[int]:
+        """Slides an edit superseded during the export: their render inputs changed, or, from
+        ``settled`` (refused as stale, or given a file at some point), they have no file now.
+        An edit and its undo leave the inputs as they were, but not the file."""
+        current = self._render_inputs(number)
+        changed = {p for p, inputs in current.items() if inputs != started.get(p)}
+        return changed | (settled & self._unexported(self._tray(number)))
 
     def _render_inputs(self, number: int) -> dict[int, tuple]:
         """What a slide's export depends on, by position: an edit changes it."""
