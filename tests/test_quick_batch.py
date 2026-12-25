@@ -35,8 +35,8 @@ def test_box_and_section_folders_keep_the_old_layout_under_the_collection(tmp_pa
 
 
 def test_the_name_is_kept_exactly_as_typed(tmp_path):
-    plan = plan_batch(tmp_path / "l", tmp_path / "w", "Oct 72 Dayspring+HAF", box_folders=False)
-    assert plan.export_dir.name == "Oct 72 Dayspring+HAF"
+    plan = plan_batch(tmp_path / "l", tmp_path / "w", "Jun 77 Harbor Walk+JKL", box_folders=False)
+    assert plan.export_dir.name == "Jun 77 Harbor Walk+JKL"
 
 
 @pytest.mark.parametrize(
