@@ -125,12 +125,11 @@ class FinishBridge(WorkflowBridge):
 
     @Slot()
     def confirmFinishCollection(self) -> None:  # noqa: N802
-        """The go for the check this window shows: its token goes with it."""
+        """The go for the check this window shows: its token goes with it. Pending edits are
+        saved first; with no check shown the controller refuses the go (token -1 never matches)."""
         view = self._finish()
-        if view is None:
-            return
         self._flush_now()
-        self._controller.confirm_finish_collection(view.token)
+        self._controller.confirm_finish_collection(-1 if view is None else view.token)
 
     @Slot()
     def dismissFinishCollection(self) -> None:  # noqa: N802
