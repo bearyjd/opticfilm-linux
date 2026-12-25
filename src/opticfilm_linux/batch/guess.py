@@ -390,6 +390,15 @@ def _scan_ranges(text: str, found: _Found, hi: int) -> str:
     return _blank(_RE_SHORT_RANGE, text, lambda m: _take_short_range(found, hi, m))
 
 
+def _take_month_short(found: _Found, hi: int, m: re.Match[str]) -> bool:
+    month, year = _month_no(m["m"]), _short_year(int(m["y"]), hi)
+    if month is None or year is None:
+        return False
+    _note_name(found, m["m"])
+    found.singles.append((year, month))
+    return True
+
+
 def _scan_singles(text: str, found: _Found, hi: int) -> str:
     def month_year(m: re.Match[str]) -> bool:
         month = _month_no(m["m"])
@@ -418,17 +427,9 @@ def _scan_singles(text: str, found: _Found, hi: int) -> str:
             found.singles.append((year, None))
         return True
 
-    def month_short(m: re.Match[str]) -> bool:
-        month, year = _month_no(m["m"]), _short_year(int(m["y"]), hi)
-        if month is None or year is None:
-            return False
-        _note_name(found, m["m"])
-        found.singles.append((year, month))
-        return True
-
     text = _blank(_RE_MON_YEAR, text, month_year)
     text = _blank(_RE_MON_COMMA_YEAR, text, month_year)
-    text = _blank(_RE_MON_SHORT_YEAR, text, month_short)
+    text = _blank(_RE_MON_SHORT_YEAR, text, lambda m: _take_month_short(found, hi, m))
     text = _blank(_RE_YEAR_MON, text, month_year)
     text = _blank(_RE_YEAR_COMMA_MON, text, month_year)
     text = _blank(_RE_NUM_YM, text, numeric)

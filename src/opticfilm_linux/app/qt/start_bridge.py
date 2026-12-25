@@ -258,9 +258,7 @@ class StartBridge(QuickBridge):
             jpeg_size=jpeg_size,  # type: ignore[arg-type]
             auto_export=auto_export,
             keep_raw=keep_raw,
-            collection=collection,
-            box=box,
-            section=section,
+            **{"collection": collection, "box": box, "section": section},
             section_size=section_size,
             description=description,
             base=self._switch_base(),
