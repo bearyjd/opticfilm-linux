@@ -305,10 +305,13 @@ Kirigami.ScrollablePage {
                         }
                     }
                 }
-                GuessSuggestion {
-                    page: page
-                    descriptionField: descriptionField
-                    dateField: dateField
+                // Only where shown: hidden live Repeaters crashed on fast typing (#191); names avoid shadowing
+                Loader {
+                    id: guessLoader
+                    readonly property Item form: page; readonly property Item described: descriptionField; readonly property Item dated: dateField
+                    active: !page.quick
+                    Layout.maximumWidth: Theme.gu * 28
+                    sourceComponent: GuessSuggestion { page: guessLoader.form; descriptionField: guessLoader.described; dateField: guessLoader.dated }
                 }
                 QQC2.Label {
                     objectName: "newBatchPrefillHint"

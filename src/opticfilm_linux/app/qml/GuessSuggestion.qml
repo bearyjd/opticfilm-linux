@@ -12,7 +12,8 @@ ColumnLayout {
     required property Item dateField
 
     objectName: "newBatchGuess"
-    visible: !page.quick && page.guess.description !== ""
+    // Hidden while nothing is suggested; then its Repeaters have no delegates either
+    visible: page.guess.description !== ""
     spacing: Theme.spacingSmall
     Layout.maximumWidth: Theme.gu * 28
     QQC2.Label {
@@ -30,7 +31,8 @@ ColumnLayout {
         spacing: Theme.spacingSmall
         Repeater {
             objectName: "newBatchGuessRepeater"
-            model: page.guessChoices
+            // no delegates while the row is hidden: a hidden layout must not keep live Repeaters
+            model: page.guess.description !== "" && page.guessChoices.length > 1 ? page.guessChoices : []
             delegate: QQC2.Button {
                 required property string modelData
                 objectName: "newBatchGuessChip"
@@ -45,7 +47,7 @@ ColumnLayout {
         }
     }
     Repeater {
-        model: page.guess.notes
+        model: page.guess.description !== "" ? page.guess.notes : []
         delegate: QQC2.Label {
             required property string modelData
             objectName: "newBatchGuessNote"
