@@ -56,9 +56,19 @@ def _check_library(library: Path | None, directory: Path) -> None:
     """On the worker, at create: the drive may have gone or the folder become a link since the
     form looked."""
     if library is not None:
-        problem = quick_batch.place_problem(library, directory.parent, directory.name)
+        if directory != library / directory.parent.name / quick_batch.WORK_SUBFOLDER:
+            raise BatchError(f"{directory} is not a collection folder's working scans")
+        problem = quick_batch.place_problem(library, directory.parent.name)
         if problem:
             raise BatchError(problem)
+
+
+def _marked(store: BatchStore, library: Path | None) -> BatchStore:
+    """A quick-path batch's working-scans subfolder gets the photo managers' skip markers, before
+    any preview is written."""
+    if library is not None:
+        quick_batch.mark_working_folder(store.directory)
+    return store
 
 
 class LifecycleCommands:
@@ -110,7 +120,7 @@ class LifecycleCommands:
                     directory, name, album, when, defaults, description=text, **layout
                 )
             )
-            self._commit_layout(store)
+            self._commit_layout(_marked(store, library))
 
         return self._run_lifecycle(job, "Could not create the batch", created=True)
 

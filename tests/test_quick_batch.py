@@ -1,7 +1,8 @@
 """Where a batch made from a base directory and one description goes (Qt-free).
 
-Exported JPEGs go straight into ``<base>/<folder>/``. The working scans (raw sweeps and
-batch.json) go to a separate remembered place, never into the library."""
+Exported JPEGs go straight into ``<base>/<folder>/``. The working data (raw sweeps, previews and
+batch.json) goes in one subfolder of it, ``working-scans`` (owner, 2026-12-25: one folder choice,
+the rest exists only during the scan)."""
 
 import os
 from pathlib import Path
@@ -11,8 +12,8 @@ import pytest
 from opticfilm_linux.app import places, quick_batch
 from opticfilm_linux.app.prefs import MemoryPrefs
 from opticfilm_linux.app.quick_batch import (
+    WORK_SUBFOLDER,
     collection_folder_note,
-    default_work_folder,
     folder_problem,
     place_problem,
     plan_batch,
@@ -34,22 +35,29 @@ def _library(tmp_path):
 
 
 def test_exports_go_straight_into_the_collection_folder(tmp_path):
-    base, work = tmp_path / "library", tmp_path / "scans"
-    plan = plan_batch(base, work, "summer-74-lake-como+anna+peter", box_folders=False)
+    base = tmp_path / "library"
+    plan = plan_batch(base, "summer-74-lake-como+anna+peter", box_folders=False)
     assert plan.export_dir == base / "summer-74-lake-como+anna+peter"
-    assert plan.batch_dir == work / "summer-74-lake-como+anna+peter"
     assert plan.collection == "" and plan.problem == ""
 
 
+def test_working_data_goes_in_one_subfolder_of_the_collection_folder(tmp_path):
+    """One folder choice: the batch (raw sweeps, previews, batch.json) lives in the collection."""
+    base = tmp_path / "library"
+    plan = plan_batch(base, "summer-74-lake-como+anna+peter", box_folders=False)
+    assert WORK_SUBFOLDER == "working-scans"
+    assert plan.batch_dir == base / "summer-74-lake-como+anna+peter" / "working-scans"
+
+
 def test_box_and_section_folders_keep_the_old_layout_under_the_collection(tmp_path):
-    base, work = tmp_path / "library", tmp_path / "scans"
-    plan = plan_batch(base, work, "jul-81-bergen", box_folders=True)
+    base = tmp_path / "library"
+    plan = plan_batch(base, "jul-81-bergen", box_folders=True)
     assert plan.export_dir == base and plan.collection == "jul-81-bergen"
-    assert plan.batch_dir == work / "jul-81-bergen"
+    assert plan.batch_dir == base / "jul-81-bergen" / "working-scans"
 
 
 def test_the_name_is_kept_exactly_as_typed(tmp_path):
-    plan = plan_batch(tmp_path / "l", tmp_path / "w", "Jun 77 Harbor Walk+JKL", box_folders=False)
+    plan = plan_batch(tmp_path / "l", "Jun 77 Harbor Walk+JKL", box_folders=False)
     assert plan.export_dir.name == "Jun 77 Harbor Walk+JKL"
 
 
@@ -64,50 +72,29 @@ def test_the_name_is_kept_exactly_as_typed(tmp_path):
     ],
 )
 def test_unusable_folder_names_are_explained(tmp_path, folder, problem):
-    assert plan_batch(tmp_path / "l", tmp_path / "w", folder, box_folders=False).problem == problem
+    assert plan_batch(tmp_path / "l", folder, box_folders=False).problem == problem
 
 
 def test_a_missing_base_directory_is_explained(tmp_path):
-    plan = plan_batch(None, tmp_path / "w", "x", box_folders=False)
+    plan = plan_batch(None, "x", box_folders=False)
     assert plan.problem == "Choose the base directory first."
-
-
-@pytest.mark.parametrize("inside", ["same", "below"])
-def test_working_scans_never_go_into_the_library(tmp_path, inside):
-    base = tmp_path / "library"
-    work = base if inside == "same" else base / "sub"
-    plan = plan_batch(base, work, "x", box_folders=False)
-    assert plan.problem == (
-        "Working scans cannot go inside the base directory. Choose another place for them "
-        "under More options."
-    )
-
-
-def test_the_library_inside_the_working_place_is_refused_too(tmp_path):
-    work = tmp_path / "scans"
-    plan = plan_batch(work / "library", work, "x", box_folders=False)
-    assert plan.problem.startswith("Working scans cannot")
-
-
-def test_the_working_place_defaults_beside_the_base_directory(tmp_path):
-    base = tmp_path / "Pictures" / "slides"
-    assert default_work_folder(base) == tmp_path / "Pictures" / "slides-working-scans"
-
-
-def test_working_scans_inside_the_collection_folder_is_one_switch(tmp_path, monkeypatch):
-    """The owner may prefer the working scans inside the collection folder: one constant."""
-    monkeypatch.setattr(quick_batch, "WORK_INSIDE_COLLECTION", True)
-    base = tmp_path / "library"
-    plan = plan_batch(base, tmp_path / "ignored", "jul-81-bergen", box_folders=False)
-    assert plan.batch_dir == base / "jul-81-bergen" / quick_batch.INSIDE_FOLDER
-    assert plan.problem == ""
 
 
 def test_places_are_remembered(tmp_path):
     prefs = MemoryPrefs()
-    assert remembered_places(prefs) == (None, None, False)
-    remember_places(prefs, tmp_path / "library", tmp_path / "scans", box_folders=True)
-    assert remembered_places(prefs) == (tmp_path / "library", tmp_path / "scans", True)
+    assert remembered_places(prefs) == (None, False)
+    remember_places(prefs, tmp_path / "library", box_folders=True)
+    assert remembered_places(prefs) == (tmp_path / "library", True)
+
+
+def test_a_working_scans_place_remembered_by_an_earlier_version_is_ignored(tmp_path):
+    """Earlier versions of this form remembered a separate place; it is read by nothing now."""
+    prefs = MemoryPrefs()
+    prefs.set("quick/work_folder", str(tmp_path / "old-scans"))
+    remember_places(prefs, tmp_path / "library", box_folders=False)
+    assert remembered_places(prefs) == (tmp_path / "library", False)
+    plan = plan_batch(tmp_path / "library", "rome-72", box_folders=False)
+    assert plan.batch_dir == tmp_path / "library" / "rome-72" / "working-scans"
 
 
 def test_a_new_folder_has_no_note(tmp_path):
@@ -145,17 +132,17 @@ def test_an_unreadable_or_unusable_answer_is_silent(tmp_path):
 
 def test_paths_are_compared_without_touching_the_disk(tmp_path):
     """plan_batch runs while the owner types: it must not read the disk."""
-    plan = plan_batch(Path("/no/such/library"), Path("/no/such/scans"), "x", box_folders=False)
+    plan = plan_batch(Path("/no/such/library"), "x", box_folders=False)
     assert plan.problem == ""
 
 
 def test_box_folders_hold_the_collection_to_its_64_character_limit(tmp_path):
     long = "x" * 65
-    assert plan_batch(tmp_path, None, long, box_folders=False).problem == ""
-    plan = plan_batch(tmp_path, None, long, box_folders=True)
+    assert plan_batch(tmp_path, long, box_folders=False).problem == ""
+    plan = plan_batch(tmp_path, long, box_folders=True)
     assert plan.problem == quick_batch.BOX_FOLDER_TOO_LONG
     assert plan.export_dir is None
-    assert plan_batch(tmp_path, None, "x" * 64, box_folders=True).problem == ""
+    assert plan_batch(tmp_path, "x" * 64, box_folders=True).problem == ""
 
 
 def test_a_name_too_long_in_bytes_is_refused_before_the_disk_refuses_it(tmp_path):
@@ -174,9 +161,9 @@ def test_a_decomposed_name_is_checked_and_filed_under_one_spelling(tmp_path):
     (tmp_path / composed).mkdir()
     (tmp_path / composed / "1.jpg").write_bytes(b"x")
     assert "holds 1 file" in collection_folder_note(tmp_path, decomposed)
-    plan = plan_batch(tmp_path, tmp_path.parent / "w", decomposed, box_folders=False)
+    plan = plan_batch(tmp_path, decomposed, box_folders=False)
     assert plan.export_dir == tmp_path / composed
-    plan = plan_batch(tmp_path, tmp_path.parent / "w", decomposed, box_folders=True)
+    plan = plan_batch(tmp_path, decomposed, box_folders=True)
     assert plan.collection == composed
 
 
@@ -187,9 +174,9 @@ def test_surrounding_spaces_are_trimmed_once_for_every_use(tmp_path):
     base = _library(tmp_path)
     (base / "rome-72").mkdir()
     (base / "rome-72" / "1.jpg").write_bytes(b"x")
-    plan = plan_batch(base, None, "  rome-72 ", box_folders=False)
+    plan = plan_batch(base, "  rome-72 ", box_folders=False)
     assert plan.folder == "rome-72" and plan.export_dir == base / "rome-72"
-    assert plan.batch_dir.name == "rome-72"
+    assert plan.batch_dir == base / "rome-72" / "working-scans"
     assert "holds 1 file" in collection_folder_note(base, "  rome-72 ")
 
 
@@ -198,7 +185,7 @@ def test_a_missing_base_blocks_create_and_says_so(tmp_path):
     mount.mkdir()  # the empty mount point an unplugged drive leaves behind
     base = mount / "slides"
     note = collection_folder_note(base, "rome-72")
-    assert note == place_problem(base, None, "rome-72")
+    assert note == place_problem(base, "rome-72")
     assert "is not there" in note and str(base) in note
     assert quick_batch.blocks(note)
 
@@ -251,19 +238,22 @@ def test_a_linked_collection_folder_is_refused(tmp_path):
     assert "link" in note and quick_batch.blocks(note)
 
 
-def test_working_scans_reached_through_a_link_into_the_library_are_refused(tmp_path):
-    base = _library(tmp_path)
-    (base / "w").mkdir()
-    (tmp_path / "scans").symlink_to(base / "w")
-    assert place_problem(base, tmp_path / "scans", "rome") == quick_batch.INSIDE_LIBRARY
-
-
 def test_working_scans_on_a_memory_file_system_are_refused(tmp_path, monkeypatch):
-    base = _library(tmp_path)
-    (tmp_path / "mem").mkdir()
+    """The collection folder, and so its working scans, would be gone after a restart."""
+    base = tmp_path / "mem" / "library"
+    base.mkdir(parents=True)
     monkeypatch.setattr(places, "mounts", lambda: f"tmpfs {tmp_path / 'mem'} tmpfs rw 0 0")
-    problem = place_problem(base, tmp_path / "mem" / "working-scans", "x")
-    assert "lost at restart" in problem and "Working scans in" in problem
+    problem = place_problem(base, "x")
+    assert "lost at restart" in problem and str(base / "x") in problem
+    assert "Working scans in" not in problem and "base directory" in problem
+    assert quick_batch.blocks(problem)
+
+
+def test_a_link_into_memory_is_judged_by_where_it_leads(tmp_path, monkeypatch):
+    (tmp_path / "mem").mkdir()
+    (tmp_path / "library").symlink_to(tmp_path / "mem")
+    monkeypatch.setattr(places, "mounts", lambda: f"tmpfs {tmp_path / 'mem'} tmpfs rw 0 0")
+    assert "lost at restart" in place_problem(tmp_path / "library", "x")
 
 
 def test_a_drive_under_run_media_works_as_base_and_for_working_scans(tmp_path, monkeypatch):
@@ -272,8 +262,8 @@ def test_a_drive_under_run_media_works_as_base_and_for_working_scans(tmp_path, m
     (drive / "slides").mkdir(parents=True)
     table = f"tmpfs {run} tmpfs rw 0 0\n/dev/sdb1 {drive} vfat rw 0 0"
     monkeypatch.setattr(places, "mounts", lambda: table)
-    assert place_problem(drive / "slides", None, "rome") == ""  # the default working place
-    assert place_problem(drive / "slides", drive / "scans", "rome") == ""
+    assert place_problem(drive / "slides", "rome") == ""
+    assert place_problem(drive, "rome") == ""  # the drive's root as the base directory
 
 
 def test_an_unreadable_mount_table_keeps_create_off_with_a_reason(tmp_path, monkeypatch):
@@ -284,23 +274,83 @@ def test_an_unreadable_mount_table_keeps_create_off_with_a_reason(tmp_path, monk
 
     monkeypatch.setattr(places, "mounts", unreadable)
     base = _library(tmp_path)
-    problem = place_problem(base, tmp_path / "scans", "rome")
+    problem = place_problem(base, "rome")
     assert "could not be checked" in problem and "Permission denied" in problem
     assert quick_batch.blocks(problem)
-    assert collection_folder_note(base, "rome", tmp_path / "scans") == problem
+    assert collection_folder_note(base, "rome") == problem
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")
-def test_working_scans_where_nothing_can_be_written_are_refused(tmp_path):
+def test_a_collection_folder_where_nothing_can_be_written_is_refused(tmp_path):
     base = _library(tmp_path)
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    locked.chmod(0o500)
+    (base / "rome").mkdir()
+    (base / "rome").chmod(0o500)
     try:
-        problem = place_problem(base, locked / "scans", "x")
+        problem = place_problem(base, "rome")
     finally:
-        locked.chmod(0o700)
-    assert "cannot be written" in problem and "Working scans in" in problem
+        (base / "rome").chmod(0o700)
+    assert "cannot be written" in problem and str(base / "rome") in problem
+    assert quick_batch.blocks(problem)
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")
+def test_a_base_directory_where_nothing_can_be_written_is_refused(tmp_path):
+    base = _library(tmp_path)
+    base.chmod(0o500)
+    try:
+        problem = place_problem(base, "rome")
+    finally:
+        base.chmod(0o700)
+    assert "cannot be written" in problem
+
+
+def test_an_unfinished_batch_in_the_collection_folder_blocks_a_second_one(tmp_path):
+    """One batch at a time per collection folder: its working scans would be mixed up."""
+    base = _library(tmp_path)
+    (base / "rome" / WORK_SUBFOLDER).mkdir(parents=True)
+    (base / "rome" / WORK_SUBFOLDER / "batch.json").write_text("{}")
+    problem = place_problem(base, "rome")
+    assert "already holds a batch" in problem and "Open" in problem
+    assert quick_batch.blocks(problem)
+    assert collection_folder_note(base, "rome") == problem
+
+
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_a_working_scans_name_taken_by_a_link_or_a_file_is_refused(tmp_path, kind):
+    base = _library(tmp_path)
+    (base / "rome").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    sub = base / "rome" / WORK_SUBFOLDER
+    if kind == "link":
+        sub.symlink_to(tmp_path / "elsewhere")
+    else:
+        sub.write_bytes(b"x")
+    problem = place_problem(base, "rome")
+    assert WORK_SUBFOLDER in problem and quick_batch.blocks(problem)
+
+
+def test_the_working_scans_subfolder_is_never_counted_as_pictures(tmp_path):
+    """Its previews are the app's, not the owner's: the note counts only what is beside it."""
+    base = _library(tmp_path)
+    previews = base / "rome" / WORK_SUBFOLDER / "trays" / "tray-001" / "previews"
+    previews.mkdir(parents=True)
+    for n in range(4):
+        (previews / f"{n:02d}-after.jpg").write_bytes(b"x")
+    assert collection_folder_note(base, "rome") == "This folder already exists and is empty."
+    (base / "rome" / "0001.jpg").write_bytes(b"x")
+    assert collection_folder_note(base, "rome") == (
+        "This folder already exists and holds 1 file. New exports are added beside them; "
+        "nothing is overwritten."
+    )
+
+
+def test_a_working_scans_folder_in_a_box_folder_is_still_counted(tmp_path):
+    """Only the collection folder's own subfolder is skipped, not one deeper down."""
+    base = _library(tmp_path)
+    inner = base / "rome" / "box-1" / WORK_SUBFOLDER
+    inner.mkdir(parents=True)
+    (inner / "1.jpg").write_bytes(b"x")
+    assert "1 pictures in its folders" in collection_folder_note(base, "rome")
 
 
 def test_an_existing_folder_note_asks_but_does_not_block(tmp_path):
