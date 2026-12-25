@@ -21,7 +21,10 @@ from opticfilm_linux.provenance import XMP_HEADER, JpegMetadata
 Format = Literal["tiff16", "png8", "jpeg"]
 JpegSize = Literal["full", "3600"]
 EXTENSIONS: dict[str, str] = {"tiff16": "tif", "png8": "png", "jpeg": "jpg"}
-JPEG_QUALITY = 95
+# The delivered picture is the one people keep, so it loses as little as a JPEG reasonably can:
+# full colour resolution (4:4:4) matters more here than the last points of quality.
+JPEG_QUALITY = 97
+JPEG_SUBSAMPLING = 0
 
 
 def jpeg_geometry(width: int, height: int, scan_dpi: int, size: JpegSize) -> tuple[int, int, int]:
@@ -205,7 +208,12 @@ def _encode(
             packet = b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
             target = _XmpWriter(handle, packet)
         image.save(
-            target, format="JPEG", quality=JPEG_QUALITY, icc_profile=_srgb_profile(), exif=exif
+            target,
+            format="JPEG",
+            quality=JPEG_QUALITY,
+            subsampling=JPEG_SUBSAMPLING,
+            icc_profile=_srgb_profile(),
+            exif=exif,
         )
 
 
