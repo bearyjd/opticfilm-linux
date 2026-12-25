@@ -6,6 +6,7 @@ are invented examples."""
 
 import pytest
 
+from opticfilm_linux.app import quick_batch
 from opticfilm_linux.batch.folder_name import folder_name, read_folder
 from opticfilm_linux.batch.guess import guess_batch
 from opticfilm_linux.batch.metadata import EstimatedDate as E
@@ -180,10 +181,31 @@ def test_slashes_dots_and_controls_never_reach_the_name():
     assert not name.startswith(".")
 
 
-def test_a_long_description_is_cut_at_a_separator():
-    name = folder_name("Summer 1974, " + ", ".join(f"Topic number {n}" for n in range(30)))
-    assert len(name) <= 64
-    assert name.startswith("summer-74-") and not name.endswith(("-", "+"))
+def test_a_long_description_is_cut_at_a_separator_and_says_so():
+    reading = read_folder("Summer 1974, " + ", ".join(f"Topic number {n}" for n in range(30)))
+    assert len(reading.name) <= quick_batch.MAX_FOLDER  # the form's own limit
+    assert reading.name.startswith("summer-74-") and not reading.name.endswith(("-", "+"))
+    assert reading.cut
+
+
+def test_a_name_up_to_the_forms_limit_is_kept_whole():
+    text = "Summer 1974, " + ", ".join(f"topic {n}" for n in range(12))
+    reading = read_folder(text, this_year=THIS_YEAR)
+    assert 64 < len(reading.name) <= quick_batch.MAX_FOLDER
+    assert reading.name.endswith("+topic-11") and not reading.cut
+    assert quick_batch.folder_problem(reading.name) == ""
+
+
+@pytest.mark.parametrize("length", [80, 120, 130])
+def test_a_long_name_in_the_convention_is_never_cut(length):
+    """Typed in the owner's own convention, it is kept byte for byte; one the form cannot take
+    is refused by the form with a reason, never shortened without a word."""
+    text = "summer-1974-" + "+".join(["harbor"] * 40)
+    text = text[:length].rstrip("+")
+    reading = read_folder(text, this_year=THIS_YEAR)
+    assert reading.name == text and not reading.cut
+    too_long = len(text) > quick_batch.MAX_FOLDER
+    assert bool(quick_batch.folder_problem(reading.name)) == too_long
 
 
 def test_the_result_is_deterministic():
@@ -192,8 +214,9 @@ def test_the_result_is_deterministic():
 
 
 def test_a_long_name_is_cut_to_fit_in_bytes_too():
-    name = folder_name("1974, " + " ".join(["\U00020000" * 10] * 8))
-    assert len(name.encode("utf-8")) <= 200 and name.startswith("1974-")
+    reading = read_folder("1974, " + " ".join(["\U00020000" * 10] * 8))
+    assert len(reading.name.encode("utf-8")) <= quick_batch.MAX_FOLDER_BYTES
+    assert reading.name.startswith("1974-") and reading.cut
 
 
 @pytest.mark.parametrize(

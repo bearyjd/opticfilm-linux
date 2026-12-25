@@ -100,7 +100,6 @@ Kirigami.ScrollablePage {
     // The default (when it is not already one of the alternatives) followed by the alternatives
     readonly property var guessChoices: guess.date === "" || guess.alternatives.indexOf(guess.date) >= 0 ? guess.alternatives : [guess.date].concat(guess.alternatives)
     readonly property var monthNames: [qsTr("Jan"), qsTr("Feb"), qsTr("Mar"), qsTr("Apr"), qsTr("May"), qsTr("Jun"), qsTr("Jul"), qsTr("Aug"), qsTr("Sep"), qsTr("Oct"), qsTr("Nov"), qsTr("Dec")]
-
     function choiceLabel(text) {
         const parts = text.split("-");
         return parts.length > 1 ? monthNames[parseInt(parts[1], 10) - 1] + " " + parts[0] : parts[0];
@@ -124,6 +123,7 @@ Kirigami.ScrollablePage {
     }
     // The Name this page last filled in itself; a Name that still equals it is a guess, not typed
     property string guessedName: ""
+    readonly property string nameNote: quick && nameField.text !== "" && nameField.text === guessedName ? bridge.folderNameNote(knowField.text, dateField.dateText) : ""
     // Set once the form's fields exist; property handlers can fire while the page is still loading
     property bool formReady: false
     // True once the page has filled something in itself; shows the hint under the form
@@ -368,7 +368,7 @@ Kirigami.ScrollablePage {
                 QQC2.Label {
                     objectName: "newBatchFolderNote"
                     visible: page.quick && text !== ""
-                    text: bridge.collectionFolderNote
+                    text: bridge.collectionFolderNote || page.nameNote
                     textFormat: Text.PlainText
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text

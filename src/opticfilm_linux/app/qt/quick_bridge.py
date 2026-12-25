@@ -12,18 +12,32 @@ from PySide6.QtCore import Property, QUrl, Signal, Slot
 from opticfilm_linux.app import quick_batch
 from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
-from opticfilm_linux.batch.folder_name import folder_name, read_folder
+from opticfilm_linux.batch.folder_name import FolderReading, read_folder
 from opticfilm_linux.batch.metadata import EstimatedDate
 
 # Shown while the folder is being looked at: Create waits, so an existing folder is never used
 # without the owner seeing the note first
 CHECKING = "Checking the folder…"
+NAME_CUT = (
+    f"The folder name was shortened to {quick_batch.MAX_FOLDER} characters; "
+    "edit it if words you need are missing."
+)
 CHECK_FAILED = "Could not check the folder, so Create stays off"  # the error follows
 
 
 def _local(url: str) -> Path | None:
     path = QUrl(url).toLocalFile() if url else ""
     return Path(path) if path else None
+
+
+def _reading(text: str, date: str) -> FolderReading:
+    """The folder name for ``text`` with the date the form will save ("" for none); a date the
+    form would refuse leaves the text's own."""
+    try:
+        saved = EstimatedDate.parse(date.strip()) if date.strip() else None
+    except ValueError:
+        return read_folder(text)
+    return read_folder(text, date=saved)
 
 
 def _url(path: Path | None) -> str:
@@ -90,11 +104,12 @@ class QuickBridge(SwitchBridge):
     def folderName(self, text: str, date: str) -> str:  # noqa: N802
         """The collection folder proposed from the description and the date the form will save
         ("" for none; one it would refuse leaves the text's own); a pure guess."""
-        try:
-            saved = EstimatedDate.parse(date.strip()) if date.strip() else None
-        except ValueError:
-            return folder_name(text)
-        return read_folder(text, date=saved).name
+        return _reading(text, date).name
+
+    @Slot(str, str, result=str)
+    def folderNameNote(self, text: str, date: str) -> str:  # noqa: N802
+        """Why the proposed folder name holds fewer words than the description, or ""."""
+        return NAME_CUT if _reading(text, date).cut else ""
 
     @Slot(str, str, str, bool, result="QVariantMap")
     def planBatch(self, library_url: str, work_url: str, folder: str, box_folders: bool) -> dict:  # noqa: N802

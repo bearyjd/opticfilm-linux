@@ -25,12 +25,13 @@ from pathlib import Path
 
 from opticfilm_linux.app import places
 from opticfilm_linux.app.prefs import Prefs
+from opticfilm_linux.batch import folder_name
 
 WORK_INSIDE_COLLECTION = False  # owner question: working scans inside the collection folder?
 INSIDE_FOLDER = "working-scans"  # their subfolder when they are
 WORK_SUFFIX = "-working-scans"  # the default place: beside the base directory
-MAX_FOLDER = 120
-MAX_FOLDER_BYTES = 200  # a collection's limit too; file systems stop at 255
+MAX_FOLDER = folder_name.MAX_FOLDER
+MAX_FOLDER_BYTES = folder_name.MAX_BYTES  # a collection's limit too; file systems stop at 255
 TOO_MANY_BYTES = "This folder name is too long; shorten it."
 EXISTS = "This folder already exists"  # the notes that ask for a confirmation, not a change
 FILE_IN_THE_WAY = "A file with this name already exists in the base directory. Choose another name."
