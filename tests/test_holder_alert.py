@@ -8,8 +8,8 @@ import dataclasses
 
 import pytest
 
-from opticfilm_linux.app.holder_alert import DONE, FAULT_WINDOW_S, HELP, HolderAlerts
-from opticfilm_linux.app.state import EMPTY_STATE, Banner, ScanEnd, TrayRow
+from opticfilm_linux.app.holder_alert import DONE, HELP, HolderAlerts
+from opticfilm_linux.app.state import EMPTY_STATE, Banner, LoadScanStop, ScanEnd, TrayRow
 from opticfilm_linux.batch.model import TrayStage
 from opticfilm_linux.scanner.base import ScannerStatus
 
@@ -29,19 +29,13 @@ def _end(count: int, number: int = 3, ok: bool = True, driver_exit: int = 0, ses
     return ScanEnd(count, session, number, ok, driver_exit)
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
+def _stop(count: int, reason: str, session=SESSION) -> LoadScanStop:
+    return LoadScanStop(count, session, reason)
 
 
 @pytest.fixture
 def alerts():
-    clock = Clock()
-    made = HolderAlerts(clock=clock)
-    made.clock = clock
+    made = HolderAlerts()
     made.observe(_state())  # the batch is open: the baseline
     return made
 
@@ -87,11 +81,22 @@ def test_a_fault_while_scanning_asks_for_help(alerts, fault):
     assert alert is not None and alert.kind == HELP
 
 
-def test_a_fault_right_after_a_scan_asks_for_help(alerts):
-    assert _scan(alerts, _end(1)).kind == DONE
-    alerts.clock.now += FAULT_WINDOW_S - 1
-    alert = alerts.observe(_state(scan_end=_end(1), scanner=ScannerStatus.ERROR))
+def test_a_fault_during_the_automatic_eject_asks_for_help(alerts):
+    assert alerts.observe(_state(scan_pending=True, scanner=ScannerStatus.BUSY)) is None
+    assert alerts.observe(_state(holder_busy=True, scanner=ScannerStatus.BUSY)) is None
+    alert = alerts.observe(_state(holder_busy=True, scanner=ScannerStatus.ERROR))
     assert alert is not None and alert.kind == HELP
+
+
+def test_after_the_automatic_eject_the_holder_is_done(alerts):
+    alert = _scan(alerts, dataclasses.replace(_end(1, number=4), ejected=True))
+    assert alert is not None and alert.kind == DONE and "Holder 4" in alert.body
+
+
+def test_a_failed_automatic_eject_asks_for_help(alerts):
+    alert = _scan(alerts, dataclasses.replace(_end(1, number=4), ejected=False))
+    assert alert is not None and alert.kind == HELP
+    assert "holder 4" in alert.body.lower() and "eject" in alert.body.lower()
 
 
 def test_a_failed_automatic_export_asks_for_help(alerts):
@@ -103,9 +108,27 @@ def test_a_failed_automatic_export_asks_for_help(alerts):
 
 
 def test_a_failed_load_and_scan_asks_for_help(alerts):
-    alerts.observe(_state(scan_pending=True, load_scan_phase="loading"))
-    alert = alerts.observe(_state(load_scan_phase="failed"))
+    alerts.observe(_state(holder_busy=True, load_scan_phase="loading"))
+    alert = alerts.observe(_state(load_scan_phase="failed", load_scan_stop=_stop(1, "load")))
     assert alert is not None and alert.kind == HELP
+    assert "load" in alert.body.lower()
+
+
+def test_a_scan_refused_after_load_and_scan_loaded_the_holder_asks_for_help(alerts):
+    alerts.observe(_state(scan_pending=True, load_scan_phase="scanning"))
+    alert = alerts.observe(_state(load_scan_stop=_stop(1, "scan")))
+    assert alert is not None and alert.kind == HELP
+    assert "loaded" in alert.body and "scan" in alert.body
+
+
+def test_each_failed_load_and_scan_press_calls(alerts):
+    """A second press that fails again is a new episode, though no scan ran between them."""
+    previous = None
+    for count in (1, 2):
+        assert alerts.observe(_state(load_scan_stop=previous, load_scan_phase="loading")) is None
+        previous = _stop(count, "load")
+        stopped = _state(load_scan_stop=previous, load_scan_phase="failed")
+        assert alerts.observe(stopped).kind == HELP
 
 
 def test_every_alert_has_a_title_and_plain_body(alerts):
@@ -123,13 +146,14 @@ def test_a_refused_click_says_nothing(alerts):
 
 
 def test_opening_a_batch_says_nothing():
-    alerts = HolderAlerts(clock=Clock())
+    alerts = HolderAlerts()
     assert alerts.observe(EMPTY_STATE) is None
     opened = _state(
         scan_end=_end(7),
         trays=(_row(1, auto="failed"),),
         scanner=ScannerStatus.NOT_CONNECTED,
         load_scan_phase="failed",
+        load_scan_stop=_stop(3, "load"),
     )
     assert alerts.observe(opened) is None
 
@@ -171,10 +195,29 @@ def test_the_next_scan_may_call_again(alerts):
     assert _scan(alerts, _end(2, ok=False)).kind == HELP
 
 
-def test_a_fault_long_after_the_scan_says_nothing(alerts):
-    _scan(alerts, _end(1))
-    alerts.clock.now += FAULT_WINDOW_S + 1
-    assert alerts.observe(_state(scan_end=_end(1), scanner=ScannerStatus.NOT_CONNECTED)) is None
+@pytest.mark.parametrize("fault", [ScannerStatus.NOT_CONNECTED, ScannerStatus.ERROR])
+def test_a_scanner_switched_off_after_the_scan_while_idle_says_nothing(alerts, fault):
+    """The holder is done and nothing runs: switching the scanner off is the owner's doing."""
+    assert _scan(alerts, _end(1)).kind == DONE
+    assert alerts.observe(_state(scan_end=_end(1), scanner=fault)) is None
+
+
+@pytest.mark.parametrize("reason", ["closing", "refused"])
+def test_a_load_and_scan_stopped_by_a_close_or_refused_at_once_says_nothing(alerts, reason):
+    """Closing the batch during the load, or another program holding the scanner when the
+    owner pressed: the owner is at the window."""
+    alerts.observe(_state(holder_busy=True, load_scan_phase="loading"))
+    stopped = _state(load_scan_phase="failed", load_scan_stop=_stop(1, reason))
+    assert alerts.observe(stopped) is None
+
+
+def test_a_load_and_scan_phase_without_a_stop_says_nothing(alerts):
+    alerts.observe(_state(holder_busy=True, load_scan_phase="loading"))
+    assert alerts.observe(_state(load_scan_phase="failed")) is None
+
+
+def test_a_load_and_scan_stop_of_another_batch_says_nothing(alerts):
+    assert alerts.observe(_state(load_scan_stop=_stop(1, "load", session=SESSION - 1))) is None
 
 
 def test_a_fault_with_no_scan_says_nothing(alerts):

@@ -3,20 +3,17 @@
 Qt-free. ``HolderAlerts.observe`` compares each published state with the one before it and
 returns at most one ``Alert``. Only new conditions count (edge-triggered), only within the same
 open batch, and never once the window is closing. Banners are never read, so a refusal of the
-owner's own click never calls anyone.
+owner's own click never calls anyone. A fault calls only while a scan or a holder movement runs:
+with nothing running, a scanner switched off is the owner's doing.
 """
 
-import time
-from collections.abc import Callable
 from dataclasses import dataclass
 
-from opticfilm_linux.app.state import AppState, ScanEnd
+from opticfilm_linux.app.state import AppState, LoadScanStop, ScanEnd
 from opticfilm_linux.scanner.base import FAULT_STATUSES, ScannerStatus
 
 DONE = "done"
 HELP = "help"
-# A fault this soon after a scan ended (an eject running, the driver tearing down) still calls.
-FAULT_WINDOW_S = 60.0
 HELP_TITLE = "The scanner needs you"
 FAULT_TEXT = {
     ScannerStatus.INTERRUPTED: "The scanner was cut off. Open the app and follow what it says.",
@@ -53,6 +50,12 @@ def scan_end_alert(end: ScanEnd, scanner: ScannerStatus) -> Alert:
             "Open the app before you take it out."
         )
         return Alert(HELP, HELP_TITLE, body)
+    if end.ejected is False:
+        body = (
+            f"Holder {end.number} is scanned, but the automatic eject did not finish. "
+            "Open the app and follow what it says."
+        )
+        return Alert(HELP, HELP_TITLE, body)
     if scanner in FAULT_STATUSES:
         return Alert(HELP, HELP_TITLE, FAULT_TEXT[scanner])
     return done_alert(end.number)
@@ -74,17 +77,22 @@ LOAD_FAILED = Alert(
     HELP_TITLE,
     "Loading the next holder did not finish. Check that it is seated, then open the app.",
 )
+SCAN_REFUSED = Alert(
+    HELP,
+    HELP_TITLE,
+    "The next holder is loaded, but its scan did not start. Open the app to see why.",
+)
+# Load & scan stops that call; a close request or a press refused at once finds the owner there.
+LOAD_SCAN_ALERTS = {"load": LOAD_FAILED, "scan": SCAN_REFUSED}
 
 
 class HolderAlerts:
     """Remembers the last state it saw; call ``observe`` with every published state."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
+    def __init__(self) -> None:
         self._previous: AppState | None = None
         self._closed = False
         self._help_sent = False  # in this scan episode (from a scan's start to the next one's)
-        self._ended_at: float | None = None  # when the latest scan of this batch ended
 
     def close(self) -> None:
         """The window is closing: nothing more, whatever happens to the scan."""
@@ -99,9 +107,9 @@ class HolderAlerts:
             or state.batch_session == 0
             or state.batch_session != before.batch_session
         ):
-            self._help_sent, self._ended_at = False, None  # a batch opened: only its baseline
+            self._help_sent = False  # a batch opened: only its baseline
             return None
-        if state.scan_pending and not before.scan_pending:
+        if _began(before, state):
             self._help_sent = False
         end = self._new_end(before, state)
         scan = self._scan_help(before, state, end)
@@ -119,7 +127,6 @@ class HolderAlerts:
         end = state.scan_end
         if end is None or end == before.scan_end or end.batch_session != state.batch_session:
             return None
-        self._ended_at = self._clock()
         return end
 
     def _scan_help(self, before: AppState, state: AppState, end: ScanEnd | None) -> list[Alert]:
@@ -129,14 +136,27 @@ class HolderAlerts:
             found.append(ended)
         if self._fault_began(before, state):
             found.append(Alert(HELP, HELP_TITLE, FAULT_TEXT[state.scanner]))
-        if state.load_scan_phase == "failed" and before.load_scan_phase != "failed":
-            found.append(LOAD_FAILED)
+        if (stop := _new_stop(before, state)) is not None and stop.reason in LOAD_SCAN_ALERTS:
+            found.append(LOAD_SCAN_ALERTS[stop.reason])
         return found
 
-    def _fault_began(self, before: AppState, state: AppState) -> bool:
+    @staticmethod
+    def _fault_began(before: AppState, state: AppState) -> bool:
+        """A new fault while a scan or a holder movement (an automatic eject, a load) runs."""
         if state.scanner not in FAULT_STATUSES or before.scanner in FAULT_STATUSES:
             return False
-        if state.scan_pending or before.scan_pending:
-            return True
-        ended = self._ended_at
-        return ended is not None and self._clock() - ended <= FAULT_WINDOW_S
+        return any(s.scan_pending or s.holder_busy for s in (before, state))
+
+
+def _began(before: AppState, state: AppState) -> bool:
+    """A new episode: a scan, or a Load & scan press, has just started."""
+    if state.scan_pending and not before.scan_pending:
+        return True
+    return state.load_scan_phase == "loading" and before.load_scan_phase != "loading"
+
+
+def _new_stop(before: AppState, state: AppState) -> LoadScanStop | None:
+    stop = state.load_scan_stop
+    if stop is None or stop == before.load_scan_stop or stop.batch_session != state.batch_session:
+        return None
+    return stop

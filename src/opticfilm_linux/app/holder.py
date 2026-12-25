@@ -81,9 +81,11 @@ class HolderCommands:
         move: Callable[[HolderControl], None],
         message: str,
         refused: Callable[[str], str] | None = None,
-    ) -> None:
+        ended: Callable[[], None] | None = None,
+    ) -> bool:
         """``refused`` rewords a refusal (an automatic eject); without it a second click while a
-        move is pending is ignored."""
+        move is pending is ignored. ``ended`` runs once the job has ended or was dropped. False:
+        refused, nothing submitted (and ``ended`` never runs)."""
 
         def job(_runner: BatchRunner) -> None:
             session = self._session
@@ -118,9 +120,18 @@ class HolderCommands:
                     session.poller.poll()  # ask again now: the holder moved, or the move failed
 
         if not self._reserve_holder(refused):
-            return
+            return False
+        self._submit_holder_move(job, message, ended)
+        return True
+
+    def _submit_holder_move(
+        self, job: Callable[[BatchRunner], None], message: str, ended: Callable[[], None] | None
+    ) -> None:
+        """Run a reserved movement on the holder worker; the reservation ends with it."""
         future = self._run_writer(job, message, pool=self._holder_pool)
         self._track(future, lambda: self._set(_holder_busy=False, _holder_future=None))
+        if ended is not None:
+            self._track(future, ended)  # after the release above: the movement is over
         with self._lock:
             if future is not None and not future.done():
                 self._holder_future = future
@@ -129,16 +140,17 @@ class HolderCommands:
     def auto_eject_enabled(self) -> bool:
         return self._auto_eject
 
-    def _auto_eject_after(self, event: ScanFinished) -> None:
+    def _auto_eject_after(self, event: ScanFinished, ended: Callable[[bool], None]) -> bool:
         """OPTICFILM_AUTO_EJECT: one eject through the usual path once a good scan has fully
         ended. Called by the drain outside the lock, for the open session only. A refusal is
-        shown, never retried; a closing batch or failed scan simply ends without one."""
+        shown, never retried; a closing batch or failed scan simply ends without one. True: an
+        eject was submitted, and ``ended(ejected)`` runs once it has been tried."""
         if not (self._auto_eject and self._eject_at_start and event.ok) or self._closing.is_set():
-            return
+            return False
         session = self._session
         with self._lock:
             if self._lifecycle_pending:
-                return  # the batch is being closed or replaced
+                return False  # the batch is being closed or replaced
             refusal = WAIT_HOLDER if self._holder_busy else self._holder_refusal()
         if refusal is None and (self._scanner_cut_off() or interrupted.is_pending()):
             refusal = AUTO_CUT_OFF
@@ -148,17 +160,29 @@ class HolderCommands:
             refusal = DRIVER_ERROR  # frames complete, so the tray is kept; the eject waits
         if refusal is not None:
             self._set(_banner=Banner(auto_eject_skipped_text(refusal)))
-            return
-        self._move_holder(
-            "eject", self._checked_eject, "Could not eject the holder", auto_eject_skipped_text
-        )
+            return False
+        tried: list[bool] = []  # the eject's outcome, once the job got to the holder
 
-    def _checked_eject(self, holder: HolderControl) -> None:
+        def eject(holder: HolderControl) -> None:
+            tried.append(False)
+            tried[0] = self._checked_eject(holder)
+
+        def finished() -> None:
+            if tried:  # never for an eject dropped before it started (the batch closing)
+                ended(tried[0])
+
+        message = "Could not eject the holder"
+        return self._move_holder("eject", eject, message, auto_eject_skipped_text, finished)
+
+    def _checked_eject(self, holder: HolderControl) -> bool:
         """An eject that ended without the driver's ``ejected`` line (its loader sensor said no
-        magazine, so nothing was sent) is said out loud; the latch stays unknown either way."""
+        magazine, so nothing was sent) is said out loud; the latch stays unknown either way.
+        True: the holder was ejected."""
         holder.eject()
         if getattr(holder, "eject_outcome", None) != "ejected":
             self._set(_banner=Banner(EJECT_DID_NOT_RUN))
+            return False
+        return True
 
     def _reserve_holder(self, refused: Callable[[str], str] | None) -> bool:
         """Claim the holder worker; False after showing why not (a pending move, unworded)."""
@@ -388,8 +412,15 @@ class HolderCommands:
             return
         self._submit_reserved_scan(job, message)
 
-    def _submit_reserved_scan(self, job: Callable[[BatchRunner], None], message: str) -> None:
-        """Submit a scan already counted in ``_scans_queued`` (by the caller, under the lock)."""
+    def _submit_reserved_scan(
+        self,
+        job: Callable[[BatchRunner], None],
+        message: str,
+        refused: Callable[[], None] | None = None,
+    ) -> None:
+        """Submit a scan already counted in ``_scans_queued`` (by the caller, under the lock).
+        ``refused`` runs if the job raises: the scan was refused before it started (the runner
+        only queues it, so a scan that fails later raises nothing here)."""
 
         def sequenced_job(runner):
             with self._lock:
@@ -402,7 +433,7 @@ class HolderCommands:
                 )
                 raise
 
-        future = self._run_writer(sequenced_job, message, droppable=True)
+        future = self._run_writer(_on_failure(sequenced_job, refused), message, droppable=True)
         self._track(future, self._scan_handed_over)
 
     def _scan_handed_over(self) -> None:
@@ -435,3 +466,20 @@ class HolderCommands:
             done()
         else:
             future.add_done_callback(lambda _f: done())
+
+
+def _on_failure(
+    job: Callable[[BatchRunner], None], failed: Callable[[], None] | None
+) -> Callable[[BatchRunner], None]:
+    """``job``, calling ``failed`` first if it raises (the exception still becomes a banner)."""
+    if failed is None:
+        return job
+
+    def run(runner: BatchRunner) -> None:
+        try:
+            job(runner)
+        except BaseException:
+            failed()
+            raise
+
+    return run

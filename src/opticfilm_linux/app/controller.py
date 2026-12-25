@@ -550,14 +550,25 @@ class Controller(
             "scan_end": self._scan_end,
         }
 
-    def _note_scan_end(self, event: ScanFinished) -> None:
+    def _end_scan(self, event: ScanFinished) -> None:
+        """Publish a scan that ended: now, or once the automatic eject after it has been tried."""
+        with self._lock:
+            batch = self._batch_session  # the scan's batch, even if the eject ends after a close
+
+        def ejected(ok: bool) -> None:
+            self._note_scan_end(event, batch, ok)
+
+        if not self._auto_eject_after(event, ejected):
+            self._note_scan_end(event, batch)
+
+    def _note_scan_end(self, event: ScanFinished, batch: int, ejected: bool | None = None) -> None:
         """For the window's call to the owner; the open session only, never while closing."""
         if self._closing.is_set():
             return
         with self._lock:
             count = self._scan_end.count + 1 if self._scan_end is not None else 1
             self._scan_end = ScanEnd(
-                count, self._batch_session, event.number, event.ok, event.driver_exit
+                count, batch, event.number, event.ok, event.driver_exit, ejected
             )
 
     # -- events and refresh --------------------------------------------------------------
@@ -584,8 +595,7 @@ class Controller(
         if session is self._session:  # never for a session being closed
             self._submit_auto_due()
             for event in finished:
-                self._note_scan_end(event)
-                self._auto_eject_after(event)
+                self._end_scan(event)
             self._resume_metadata_update()  # also after a failed scan, which ends without a finish
 
     def _apply_event(self, event) -> None:

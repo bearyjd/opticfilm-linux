@@ -260,6 +260,22 @@ class ScanEnd:
     number: int
     ok: bool
     driver_exit: int = 0
+    ejected: bool | None = None  # the automatic eject after it: None if none was started
+
+
+LoadScanStopReason = Literal["load", "scan", "closing", "refused"]
+
+
+@dataclass(frozen=True)
+class LoadScanStop:
+    """The latest Load & scan that stopped without a scan after its press was accepted, in the
+    batch ``batch_session``. ``reason``: ``load`` the load failed or the scanner did not get
+    ready; ``scan`` the holder was loaded but the scan was refused; ``closing`` a close
+    request; ``refused`` refused before anything moved (another program has the scanner)."""
+
+    count: int
+    batch_session: int
+    reason: LoadScanStopReason
 
 
 @dataclass(frozen=True)
@@ -326,6 +342,7 @@ class AppState:
     lifecycle_finished: int = 0  # batch changes finished, successful or not; see tickets
     created: Created | None = None  # the latest create that attached; kept after a close
     scan_end: ScanEnd | None = None  # the latest scan that ended; kept after a close
+    load_scan_stop: LoadScanStop | None = None  # the latest Load & scan stop; kept after a close
 
 
 EMPTY_STATE = AppState(

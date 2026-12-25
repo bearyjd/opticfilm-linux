@@ -27,7 +27,7 @@ from opticfilm_linux.app.holder import (
     WAIT_HOLDER,
 )
 from opticfilm_linux.app.messages import holder_failed_text
-from opticfilm_linux.app.state import Banner
+from opticfilm_linux.app.state import Banner, LoadScanStop, LoadScanStopReason
 from opticfilm_linux.batch.runner import BatchRunner
 from opticfilm_linux.scanner import holder_latch, interrupted
 from opticfilm_linux.scanner.base import ScanError, ScannerStatus
@@ -64,6 +64,13 @@ STOPPED_CLOSING = (
     "Press Close again."
 )
 CONFIRMATION_LOG = "Load & scan: the owner confirmed the holder is seated and latched"
+# Why a stop happened, for the window's call to the owner; any other message is a failed load.
+STOP_REASONS: dict[str, LoadScanStopReason] = {
+    STOPPED_CLOSING: "closing",
+    ANOTHER_PROGRAM: "refused",  # refused before the driver moved anything
+    REFUSED: "refused",
+    SCANNER_INTERRUPTED: "refused",
+}
 
 
 class LoadAndScanCommands:
@@ -79,6 +86,7 @@ class LoadAndScanCommands:
         self._load_scan_owned = False  # this job holds ``_holder_busy`` (until the hand-over)
         self._load_scan_cancel = threading.Event()  # a close request: stop, never scan
         self._release_mark: tuple[int, int] | None = None  # (latch applied, sequence) at RELEASED
+        self._load_scan_stop: LoadScanStop | None = None  # the latest stop, for the window
 
     @property
     def load_and_scan_enabled(self) -> bool:
@@ -165,6 +173,7 @@ class LoadAndScanCommands:
             "can_load_and_scan": not marker
             and self._load_scan_refusal(session, status, sequence) is None,
             "load_scan_phase": self._load_scan_phase,
+            "load_scan_stop": self._load_scan_stop,
         }
 
     def _load_scan_moving(self) -> bool:
@@ -257,7 +266,9 @@ class LoadAndScanCommands:
             skipped = self._take_scan_openings()
             self._load_scan_phase = "scanning"
         self._submit_reserved_scan(
-            lambda runner: runner.scan_tray(skipped=skipped), "Could not start a scan"
+            lambda runner: runner.scan_tray(skipped=skipped),
+            "Could not start a scan",
+            refused=lambda: self._note_load_scan_stop("scan"),
         )
         return None
 
@@ -269,6 +280,17 @@ class LoadAndScanCommands:
         with self._lock:
             self._load_scan_phase = "failed"
             self._banner = Banner(message, detail)
+            self._note_load_scan_stop(STOP_REASONS.get(message, "load"), locked=True)
+
+    def _note_load_scan_stop(self, reason: LoadScanStopReason, locked: bool = False) -> None:
+        """Publish why this Load & scan ended without a scan; ``scan``: the holder was loaded
+        but the scan job refused to start (any refusal, whatever raised it)."""
+        if not locked:
+            with self._lock:
+                self._note_load_scan_stop(reason, locked=True)
+            return
+        count = self._load_scan_stop.count + 1 if self._load_scan_stop is not None else 1
+        self._load_scan_stop = LoadScanStop(count, self._batch_session, reason)
 
     def _load_scan_ended(self) -> None:
         """The job ended, was cancelled before it started, or was never submitted."""
@@ -278,4 +300,6 @@ class LoadAndScanCommands:
             self._load_scan_owned = self._holder_busy = False
             self._holder_future = None
             if self._load_scan_phase in ("loading", "waiting_ready"):
-                self._load_scan_phase = "failed"
+                self._load_scan_phase = "failed"  # an unexpected error, or cancelled unstarted
+                cancelled = self._closing.is_set() or self._load_scan_cancel.is_set()
+                self._note_load_scan_stop("closing" if cancelled else "load", locked=True)

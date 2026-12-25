@@ -108,6 +108,7 @@ def gvariant_text(value: Any) -> str:
 
 
 def gdbus_arguments(call: Call) -> list[str]:
+    """``--`` ends the options: without it gdbus reads Notify's last argument, ``-1``, as one."""
     return [
         "call",
         "--session",
@@ -119,6 +120,7 @@ def gdbus_arguments(call: Call) -> list[str]:
         call.path,
         "--method",
         f"{call.interface}.{call.method}",
+        "--",
         *map(gvariant_text, call.args),
     ]
 
