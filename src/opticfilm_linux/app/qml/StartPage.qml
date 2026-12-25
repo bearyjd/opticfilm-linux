@@ -135,12 +135,12 @@ Kirigami.ScrollablePage {
         const parts = decodeURIComponent(parentFolder.toString()).split("/").filter(part => part !== "");
         // Quick: the folder name made from the description. Switching: the Name follows the
         // Collection; nothing is guessed from notes or folders
-        guessedName = quick ? bridge.folderName(knowField.text) : switching ? collectionField.text : bridge.guessBatchName(knowField.text, parts.length > 0 ? parts[parts.length - 1] : "");
+        guessedName = quick ? bridge.folderName(knowField.text, dateField.dateText) : switching ? collectionField.text : bridge.guessBatchName(knowField.text, parts.length > 0 ? parts[parts.length - 1] : "");
         nameField.text = guessedName;
         if (guessedName !== "")
             prefilled = true;
     }
-    onParentFolderChanged: fillName()
+    onParentFolderChanged: fillName(); onDateTextChanged: fillName() // a corrected date renames our own name only
     // Described first, base directory chosen second: name, description and date follow now, and
     // the keys stay in the description
     onQuickChanged: if (formReady && quick) {

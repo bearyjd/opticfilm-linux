@@ -221,3 +221,44 @@ def test_a_day_stays_with_its_month_when_only_the_year_is_saved(text, expected):
     reading = read_folder(text, this_year=2026)
     assert reading.date == E(1972)
     assert reading.name == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "date", "expected"),
+    [
+        # the corrected year was typed: it moves to the front, the old one goes back into the words
+        ("Ann born 1950, party 1975", E(1975), "1975-ann-born-1950+party"),
+        ("House at 1950 Main Street, 1972", E(1972), "1972-house-at-1950-main-street"),
+        # a month typed with the corrected year goes with it
+        ("Ann born 1950, party June 1975", E(1975, 6), "jun-75-ann-born-1950+party"),
+        # a date the text does not hold: every word stays and the date goes in front
+        ("Ann born 1950, party 1975", E(1976), "1976-ann-born-1950+party-1975"),
+        ("Ann born 1950, party 1975", E(1976, 3), "mar-76-ann-born-1950+party-1975"),
+        # no date saved: no prefix, every word as typed
+        ("Ann born 1950, party 1975", None, "ann-born-1950+party-1975"),
+    ],
+)
+def test_a_corrected_date_rebuilds_the_prefix(text, date, expected):
+    assert read_folder(text, this_year=THIS_YEAR, date=date).name == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Summer 1974, Lake Como", "1974-1976, Rome", "June 28 - July 5, 1972 lake", "Autumn 1990"],
+)
+def test_the_date_the_text_gives_keeps_the_name_it_would_get(text):
+    """Seasons, year ranges and days stay as read when the date is the one the text gives."""
+    guessed = read_folder(text, this_year=THIS_YEAR)
+    assert read_folder(text, this_year=THIS_YEAR, date=guessed.date).name == guessed.name
+
+
+def test_a_name_typed_in_the_convention_is_kept_whatever_the_date():
+    text = "summer-1974-harbor+ann+bob"
+    assert read_folder(text, this_year=THIS_YEAR, date=E(1975)).name == text
+
+
+def test_a_rebuilt_name_never_starts_like_a_date_the_form_does_not_save():
+    assert read_folder("May 72, harbor", this_year=THIS_YEAR, date=E(1980)).name == (
+        "1980-may-72+harbor"
+    )
+    assert read_folder("May 72, harbor", this_year=THIS_YEAR, date=None).name == "may+72+harbor"
