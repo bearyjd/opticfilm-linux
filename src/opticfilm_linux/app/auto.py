@@ -6,6 +6,7 @@ views and cancellation. Terminal manifest states are never rearmed by later revi
 
 import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 from opticfilm_linux.app.raw import cleanup_pending, raw_failure, raw_inventory
@@ -44,6 +45,11 @@ class AutoPipeline:
         self.store = store
         self.cancel = cancel or threading.Event()
         self.on_update = on_update or (lambda: None)
+        # Around each raw removal: yields False to postpone it (the controller: while a Load &
+        # scan runs); the tray then stays as it is and is picked up again later.
+        self.raw_removal: Callable[[int], AbstractContextManager[bool]] = lambda _n: nullcontext(
+            True
+        )
 
     def _tray(self, number):
         return next(t for t in self.store.snapshot().trays if t.number == number)
@@ -368,7 +374,10 @@ class AutoPipeline:
         try:
             before = raw_inventory(self.store, (number,)) if before is None else before
             if tray.raw_removed:
-                cleanup_raw(self.store, number)
+                with self.raw_removal(number) as allowed:
+                    if not allowed:
+                        return
+                    cleanup_raw(self.store, number)
                 self._cleanup_finished(number, expected=expected)
                 return
             if self._blocked(number, expected=expected) or self._hold_empty_frames(
@@ -408,13 +417,16 @@ class AutoPipeline:
         tray = self._tray(number)
         if cleanup_pending(self.store, tray):
             return
-        if not tray.raw_removed:
-            cleanup_raw(
-                self.store,
-                number,
-                release_first=release,
-                approved_sweep=tray.sweep_version if release else 0,
-            )
+        with self.raw_removal(number) as allowed:
+            if not allowed:
+                return
+            if not tray.raw_removed:
+                cleanup_raw(
+                    self.store,
+                    number,
+                    release_first=release,
+                    approved_sweep=tray.sweep_version if release else 0,
+                )
         self._cleanup_finished(number, expected="verified")
 
     def _cleanup_finished(self, number: int, *, expected: str) -> None:
