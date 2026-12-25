@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from controller_helpers import (
+    gate_enhancement,
     make_controller,
     open_new,
     scan_when_ready,
@@ -213,15 +214,22 @@ def test_shutdown_resumes_next_time(controller, tmp_path, sweep600_dir):
     wait_all_in_review(c2, 2)
 
 
-def test_first_tray_is_selected_automatically_but_a_later_choice_is_kept(controller, tmp_path):
+def test_view_follows_each_tray_once_it_is_ready(controller, tmp_path, monkeypatch):
+    release = gate_enhancement(monkeypatch)
     c = controller()
     open_new(c, tmp_path / "b")
     scan_when_ready(c)
     wait_until(c, lambda: c.state().selected == 1)
+    release.clear()
     scan_when_ready(c)
-    wait_all_in_review(c, 2)
-    assert c.state().selected == 1
-    c.select_tray(2)
+    try:
+        wait_until(
+            c,
+            lambda: [t.stage for t in c.state().trays][1:] == [TrayStage.ENHANCING],
+        )
+        assert c.state().selected == 1  # scanning and enhancing never move the view
+    finally:
+        release.set()
     wait_until(c, lambda: c.state().selected == 2)
 
 
