@@ -4,13 +4,14 @@ import errno
 import hashlib
 import os
 import re
+import secrets
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cache
 from math import floor
 from pathlib import Path
-from typing import BinaryIO, Literal
+from typing import BinaryIO, Literal, TypeVar
 
 import numpy as np
 import tifffile
@@ -332,43 +333,120 @@ def _write_claimed_slide(
         raise
 
 
-def write_slide(
-    rgb: np.ndarray,
-    spec: OutputSpec,
-    *,
-    on_written: Callable[[Path, str], None] | None = None,
-) -> Path:
-    """Write ``rgb`` under the next free sequence number; never overwrites an existing file."""
+T = TypeVar("T")
+CLAIM_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+STAGED_PREFIX = ".opticfilm-staged-"
+
+
+def _extension(spec: OutputSpec, rgb: np.ndarray) -> str:
     extension = EXTENSIONS.get(spec.fmt)
     if extension is None:
         raise ValueError(f"unknown output format {spec.fmt!r}; use one of {sorted(EXTENSIONS)}")
     if spec.fmt == "jpeg" and spec.scan_dpi is not None:
         jpeg_geometry(rgb.shape[1], rgb.shape[0], spec.scan_dpi, spec.jpeg_size)
+    return extension
+
+
+def _claim_numbered(
+    parent: int, spec: OutputSpec, extension: str, claim: Callable[[str], T]
+) -> tuple[str, T]:
+    """Claim the next free numbered name with ``claim``, which raises FileExistsError if taken."""
     prefix = _prefix(spec) if spec.position is None else ""
+    sequence = _next_sequence(parent, prefix) if spec.position is None else spec.position
+    while True:
+        if spec.position is not None and sequence > 999:
+            raise ValueError(
+                "No free position filename remains below 999; choose a different export folder."
+            )
+        width = 4 if spec.position is None else 3
+        name = f"{prefix}{sequence:0{width}d}.{extension}"
+        try:
+            return name, claim(name)
+        except FileExistsError:
+            sequence += spec.sequence_stride
+
+
+def _claim_staged(parent: int, extension: str) -> tuple[str, int]:
+    while True:
+        name = f"{STAGED_PREFIX}{secrets.token_hex(8)}.{extension}"
+        try:
+            return name, os.open(name, CLAIM_FLAGS, 0o666, dir_fd=parent)
+        except FileExistsError:
+            continue
+
+
+def write_slide(
+    rgb: np.ndarray,
+    spec: OutputSpec,
+    *,
+    on_written: Callable[[Path, str], None] | None = None,
+    staged: bool = False,
+) -> Path:
+    """Write ``rgb`` under the next free sequence number; never overwrites an existing file.
+
+    ``staged`` writes a hidden file in the same folder instead; ``publish_staged`` later gives
+    it its number, or ``discard_export`` removes it, so an unrecorded render leaves no file.
+    """
+    extension = _extension(spec, rgb)
     with _directory_fd(
         spec.directory,
         create=True,
         require_sync=spec.require_directory_sync,
         trusted_above=spec.export_root,
     ) as parent:
-        sequence = _next_sequence(parent, prefix) if spec.position is None else spec.position
-        while True:
-            if spec.position is not None and sequence > 999:
-                raise ValueError(
-                    "No free position filename remains below 999; choose a different export folder."
-                )
-            width = 4 if spec.position is None else 3
-            name = f"{prefix}{sequence:0{width}d}.{extension}"
-            path = spec.directory / name
-            try:
-                descriptor = os.open(
-                    name,
-                    os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    0o666,
-                    dir_fd=parent,
-                )
-            except FileExistsError:
-                sequence += spec.sequence_stride
-                continue
-            _write_claimed_slide(rgb, spec, parent, path, descriptor, on_written)
-            return path
+        if staged:
+            name, descriptor = _claim_staged(parent, extension)
+        else:
+            name, descriptor = _claim_numbered(
+                parent, spec, extension, lambda n: os.open(n, CLAIM_FLAGS, 0o666, dir_fd=parent)
+            )
+        path = spec.directory / name
+        _write_claimed_slide(rgb, spec, parent, path, descriptor, on_written)
+        return path
+
+
+def _staged_parent(staged: Path, spec: OutputSpec):
+    if Path(os.path.abspath(staged.parent)) != Path(os.path.abspath(spec.directory)):
+        raise ValueError("a staged export must be in its export folder")
+    return _directory_fd(
+        spec.directory,
+        create=False,
+        require_sync=spec.require_directory_sync,
+        trusted_above=spec.export_root,
+    )
+
+
+def publish_staged(staged: Path, spec: OutputSpec) -> Path:
+    """Give a staged export the next free numbered name, without overwriting, durably."""
+    if not staged.name.startswith(STAGED_PREFIX):
+        raise ValueError(f"{staged.name} is not a staged export")
+    extension = staged.suffix.removeprefix(".")
+    with _staged_parent(staged, spec) as parent:
+
+        def link(name: str) -> None:
+            os.link(staged.name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+
+        name, _ = _claim_numbered(parent, spec, extension, link)
+        try:
+            os.unlink(staged.name, dir_fd=parent)
+            _sync_directories(
+                spec.directory,
+                Path(spec.directory.absolute().anchor)
+                if spec.require_directory_sync
+                else spec.export_root,
+                required=spec.require_directory_sync,
+                trusted_above=spec.export_root,
+            )
+        except BaseException:
+            os.unlink(name, dir_fd=parent)
+            raise
+        return spec.directory / name
+
+
+def discard_export(path: Path, spec: OutputSpec) -> None:
+    """Remove a staged or unrecorded export; a file already gone is fine."""
+    with _staged_parent(path, spec) as parent:
+        try:
+            os.unlink(path.name, dir_fd=parent)
+        except FileNotFoundError:
+            pass

@@ -21,6 +21,7 @@ owner deliberately hand-forging export receipts in the manifest.
 """
 
 import dataclasses
+import functools
 import hashlib
 import os
 import shutil
@@ -90,7 +91,9 @@ from opticfilm_linux.output import (
     OutputSpec,
     _is_under,
     _sync_directories,
+    discard_export,
     jpeg_geometry,
+    publish_staged,
     write_slide,
 )
 from opticfilm_linux.pipeline.run import enhance_slide
@@ -125,6 +128,18 @@ class FreeableTray:
     bytes: int
 
 
+def _with_receipt(slide: SlideRecord, record: ExportRecord | None) -> SlideRecord:
+    return dataclasses.replace(
+        slide,
+        exported=True,
+        empty_confirmed=None,
+        export_path=record.export_path if record else "",
+        export_size=(record.width, record.height) if record else (),
+        export_sha256=record.sha256 if record else "",
+        exports=slide.exports + ((record,) if record else ()),
+    )
+
+
 def _mark_exported(
     store: BatchStore,
     number: int,
@@ -135,8 +150,12 @@ def _mark_exported(
     defaults: BatchDefaults,
     *,
     record: ExportRecord | None = None,
+    dry_run: bool = False,
 ) -> Literal["marked", "stale_slide", "stale_tray"]:
-    """Attach a receipt only while the slide is accepted and its render inputs still match."""
+    """Attach a receipt only while the slide is accepted and its render inputs still match.
+
+    ``dry_run`` only reports what marking would do now, changing nothing.
+    """
     outcome: Literal["marked", "stale_slide", "stale_tray"] = "stale_tray"
 
     def change(manifest: BatchManifest) -> BatchManifest:
@@ -157,19 +176,11 @@ def _mark_exported(
                         and s.status is SlideStatus.ACCEPTED
                     ):
                         outcome = "marked"
-                        s = dataclasses.replace(
-                            s,
-                            exported=True,
-                            empty_confirmed=None,
-                            export_path=record.export_path if record else "",
-                            export_size=(record.width, record.height) if record else (),
-                            export_sha256=record.sha256 if record else "",
-                            exports=s.exports + ((record,) if record else ()),
-                        )
+                        s = _with_receipt(s, record)
                     slides.append(s)
                 tray = dataclasses.replace(tray, slides=tuple(slides))
             trays.append(tray)
-        return dataclasses.replace(manifest, trays=tuple(trays))
+        return manifest if dry_run else dataclasses.replace(manifest, trays=tuple(trays))
 
     store.update(change)
     return outcome
@@ -244,6 +255,23 @@ def _checked_export_parent(directory: Path, root: Path, store: BatchStore) -> No
         raise BatchError("export to a folder outside the batch folder")
 
 
+def _staged_receipt(
+    tray: TrayRecord, record: SlideRecord, spec: OutputSpec, geometry, raw_hash: str
+) -> ExportRecord:
+    """The receipt of a staged render; its paths are filled in once it is numbered."""
+    width, height, delivered_dpi = geometry
+    return ExportRecord(
+        "",
+        width,
+        height,
+        spec.scan_dpi,
+        delivered_dpi,
+        f"T{tray.number:03d}S{record.position}",
+        raw_sha256=raw_hash,
+        meta_signature=spec.metadata.meta_signature if spec.metadata else "",
+    )
+
+
 def _write_export(
     store: BatchStore,
     root: Path,
@@ -253,7 +281,8 @@ def _write_export(
     options,
     spec: OutputSpec,
     defaults: BatchDefaults,
-) -> tuple[Path, ExportRecord]:
+) -> tuple[Path, Callable[[], ExportRecord], OutputSpec]:
+    """Render into a staged file; the returned ``publish`` numbers it and gives its receipt."""
     delivered_dpi = spec.scan_dpi
     raw_hash = spec.metadata.raw_sha256 if spec.metadata else raw_region_sha256(slide)
     image = enhance_slide(slide, options, spec.scan_dpi)
@@ -271,24 +300,70 @@ def _write_export(
         image,
         spec,
         on_written=lambda p, digest: receipts.append((p, digest, p.stat().st_size)),
+        staged=True,
     )
     if len(receipts) != 1 or receipts[0][0] != path:
+        for written, *_ in receipts:
+            discard_export(written, spec)
         raise BatchError("export writer did not provide a matching durable artifact record")
-    exported = ExportRecord(
-        str(path.relative_to(root)),
-        width,
-        height,
-        spec.scan_dpi,
-        delivered_dpi,
-        f"T{tray.number:03d}S{record.position}",
-        raw_sha256=raw_hash,
-        export_path=str(path.absolute()),
+    receipt = _staged_receipt(tray, record, spec, (width, height, delivered_dpi), raw_hash)
+    receipt = dataclasses.replace(
+        receipt,
         size_bytes=receipts[0][2],
         sha256=receipts[0][1],
         render_signature=_render_signature(defaults, root, spec.fmt, spec.jpeg_size),
-        meta_signature=spec.metadata.meta_signature if spec.metadata else "",
     )
-    return path, exported
+
+    def publish() -> ExportRecord:
+        final = publish_staged(path, spec)
+        return dataclasses.replace(
+            receipt, path=str(final.relative_to(root)), export_path=str(final.absolute())
+        )
+
+    return path, publish, spec
+
+
+def _record_export(
+    store: BatchStore,
+    tray: TrayRecord,
+    record: SlideRecord,
+    defaults: BatchDefaults,
+    staged: tuple[Path, Callable[[], ExportRecord], OutputSpec],
+) -> tuple[Literal["marked", "stale_slide", "stale_tray"], Path | None]:
+    """Number the staged file only while its render is current; otherwise leave no file.
+
+    The file is numbered (and synced) outside the store's lock, after a check that the slide
+    still matches; if an edit lands in between, marking refuses and the numbered file goes.
+    """
+    path, publish, spec = staged
+    mark = functools.partial(
+        _mark_exported,
+        store,
+        tray.number,
+        record.position,
+        tray.sweep_version,
+        tray.mode,
+        record.settings,
+        defaults,
+    )
+    published: list[Path] = []
+    try:
+        outcome = mark(dry_run=True)
+        if outcome == "marked":
+            receipt = publish()
+            published.append(Path(receipt.export_path))
+            outcome = mark(record=receipt)
+        if outcome != "marked":
+            for final in published:  # went stale after numbering: no unrecorded file stays
+                discard_export(final, spec)
+            published.clear()
+    except BaseException:
+        for final in published:  # numbered, but the receipt was never saved
+            discard_export(final, spec)
+        raise
+    finally:
+        discard_export(path, spec)
+    return outcome, (published[0] if published else None)
 
 
 def _export_tray(
@@ -323,20 +398,10 @@ def _export_tray(
         options = options_for(defaults, tray.mode, record.settings, record.position)
         slide = slides[record.position]
         slide_spec = _metadata_spec(manifest, tray, record, slide, options, slide_spec)
-        path, exported = _write_export(
-            store, root, tray, record, slide, options, slide_spec, defaults
-        )
-        report(path)
-        outcome = _mark_exported(
-            store,
-            tray.number,
-            record.position,
-            tray.sweep_version,
-            tray.mode,
-            record.settings,
-            defaults,
-            record=exported,
-        )
+        staged = _write_export(store, root, tray, record, slide, options, slide_spec, defaults)
+        outcome, path = _record_export(store, tray, record, defaults, staged)
+        if path is not None:
+            report(path)
         if outcome == "stale_tray":
             return True  # re-scanned, mode or orientation changed: the next export redoes it
     return True
