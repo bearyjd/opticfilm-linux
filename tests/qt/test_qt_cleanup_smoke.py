@@ -20,7 +20,7 @@ from test_qt_smoke import (  # noqa: E402
 )
 
 from opticfilm_linux.app.controller import Controller  # noqa: E402
-from opticfilm_linux.app.prefs import MemoryPrefs  # noqa: E402
+from opticfilm_linux.app.prefs import MemoryPrefs, export_defaults  # noqa: E402
 from opticfilm_linux.app.qt.app import create_engine  # noqa: E402
 from opticfilm_linux.app.qt.bridge import Bridge  # noqa: E402
 from opticfilm_linux.app.qt.images import PreviewProvider  # noqa: E402
@@ -127,7 +127,7 @@ def test_failed_automatic_cleanup_renders_actual_raw_outcome(loaded, tmp_path, o
 @pytest.mark.parametrize(
     "fmt,trailing_slash", [("jpeg", False), ("png8", False), ("tiff16", False), ("jpeg", True)]
 )
-def test_last_export_initializes_next_batch_without_changing_existing_batch(
+def test_last_export_choices_but_not_its_folder_start_the_next_batch(
     loaded, tmp_path, fmt, trailing_slash
 ):
     bridge, engine, warnings = loaded
@@ -140,13 +140,14 @@ def test_last_export_initializes_next_batch_without_changing_existing_batch(
     folder_url = QUrl.fromLocalFile(str(tmp_path / "photos")).toString()
     bridge.startExport(folder_url + ("/" if trailing_slash else ""), fmt, "3600")
     _wait(bridge, lambda: bridge.exportFinished)
-    assert bridge.lastExportFolder == folder_url
+    assert export_defaults(bridge._prefs).folder == folder_url
     bridge.closeBatch()
     _wait(bridge, lambda: not bridge.hasBatch)
     _drain_deferred_deletes()
     root = engine.rootObjects()[0]
     page = root.findChild(QObject, "startPage")
-    assert page.property("exportFolder") == QUrl(folder_url)
+    # the folder was the earlier batch's (owner's session of 2026-12-25); format and size are habits
+    assert page.property("exportFolder") == QUrl("")
     assert root.findChild(QObject, "newBatchExportFormat").property("currentValue") == fmt
     size = root.findChild(QObject, "newBatchJpegSize")
     assert size.property("currentValue") == "3600"
@@ -158,7 +159,7 @@ def test_last_export_initializes_next_batch_without_changing_existing_batch(
     assert QMetaObject.invokeMethod(create, "click")
     _wait(bridge, lambda: bridge.hasBatch)
     assert (bridge.batchExportFolder, bridge.batchExportFormat, bridge.batchJpegSize) == (
-        folder_url,
+        "",
         fmt,
         "3600",
     )
@@ -173,7 +174,7 @@ def test_last_export_initializes_next_batch_without_changing_existing_batch(
 
 
 def test_rejected_export_does_not_replace_remembered_defaults(loaded, tmp_path):
-    from opticfilm_linux.app.prefs import export_defaults, remember_export
+    from opticfilm_linux.app.prefs import remember_export
 
     bridge, _engine, warnings = loaded
     remember_export(bridge._prefs, "file:///previous", "png8", "3600")

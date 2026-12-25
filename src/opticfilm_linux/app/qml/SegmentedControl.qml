@@ -11,6 +11,7 @@ QQC2.Control {
     implicitWidth: model.length * 5 * Theme.gu
     implicitHeight: Theme.controlHeight
     padding: 0
+    font.family: Theme.displayFont
     font.pixelSize: Theme.fontBody
 
     background: Rectangle {

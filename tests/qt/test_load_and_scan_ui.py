@@ -306,7 +306,11 @@ def test_enter_does_nothing_when_refused(window, monkeypatch, fields):
     _force(bridge, **{"can_scan": False, "can_load_and_scan": True, **fields})
     _both_enters(root)
     assert log == []
-    assert bridge._controller._banner is None  # Enter refuses silently
+    banner = bridge._controller._banner  # an Enter that starts nothing says why (2026-12-25)
+    if fields.get("readonly"):
+        assert banner is None  # a read-only batch ignores the motor keys without a word
+    else:
+        assert banner is not None and banner.key_refusal and banner.message
 
 
 @pytest.mark.parametrize("can_load_and_scan", [False, True])
