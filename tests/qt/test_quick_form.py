@@ -18,7 +18,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from switch_rig import Form, Rig, saved, url
 
-from opticfilm_linux.app import quick_batch
+from opticfilm_linux.app import places, quick_batch
 from opticfilm_linux.app.prefs import LAST_ALBUM_KEY, LAST_BOX_KEY
 from opticfilm_linux.scanner.base import ScannerStatus
 
@@ -29,8 +29,8 @@ FOLDER = "summer-74-lake-como+anna+peter"
 
 @pytest.fixture(autouse=True)
 def _pytest_folders_count_as_kept(monkeypatch):
-    """pytest's folders are under /tmp, which the real check refuses for working scans."""
-    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", ())
+    """pytest's folders may be on tmpfs, which the real check refuses for working scans."""
+    monkeypatch.setattr(places, "mounts", lambda: "")
 
 
 @pytest.fixture
@@ -336,3 +336,60 @@ def test_describing_first_and_choosing_the_base_after_fills_everything(make, bas
     assert form.get("newBatchDescription") == DESCRIPTION
     assert form.get("newBatchYear") == "1974"
     rig.wait(lambda: form.find("newBatchKnow").property("activeFocus") is True)
+
+
+# --- re-review of #181 ---
+
+
+def test_the_saved_date_is_shown_beside_the_folder_name_and_follows(make, base):
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    assert form.get("newBatchYear", "visible") is True  # seen before Create, no extra click
+    assert form.get("newBatchYear") == "1974"
+    form.set("newBatchKnow", "Bergen in October 1972")
+    rig.wait(lambda: form.get("newBatchYear") == "1972")
+
+
+def test_a_date_the_owner_corrects_is_saved_and_no_longer_follows(make, base, tmp_path):
+    rig = make(base, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchYear") == "1974")
+    form.set("newBatchYear", "1975")  # the owner's own fix
+    form.set("newBatchKnow", "Summer 1974, Lake Como, Anna and Peter, again")
+    rig.settle(0.2)
+    assert form.get("newBatchYear") == "1975"
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.bridge.hasBatch)
+    assert saved(rig.bridge._state.batch_dir)["date"].startswith("1975")
+
+
+def test_a_suggestion_used_before_choosing_the_base_keeps_following(make, base):
+    """N6: what the app filled in follows the text; only the owner's typing sticks."""
+    rig = make()
+    form = Form(rig)
+    form.set("newBatchKnow", "July 1981, Bergen")
+    assert QMetaObject.invokeMethod(form.find("newBatchGuessApply"), "click")
+    rig.settle(0.2)
+    rig.bridge.rememberPlaces(url(base), "", False)
+    rig.wait(lambda: form.get("newBatchName") != "")
+    form.set("newBatchKnow", "August 1982, Oslo")
+    expected = rig.bridge.guessBatch("August 1982, Oslo")["description"]
+    rig.wait(lambda: form.get("newBatchDescription") == expected)
+    assert expected != rig.bridge.guessBatch("July 1981, Bergen")["description"]
+    assert form.get("newBatchYear") == "1982"
+
+
+def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base, tmp_path):
+    """N7: closing the section again does not drop what the owner typed there."""
+    work = tmp_path / "scans"
+    rig = make(base, work)
+    form = describe(rig)
+    form.set("newBatchMoreOptions", True, "checked")
+    form.set("newBatchAlbum", "Trips")
+    form.set("newBatchMoreOptions", False, "checked")
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.bridge.hasBatch)
+    assert saved(work / FOLDER).get("album") == "Trips"

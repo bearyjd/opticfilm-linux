@@ -23,6 +23,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+from opticfilm_linux.app import places
 from opticfilm_linux.app.prefs import Prefs
 
 WORK_INSIDE_COLLECTION = False  # owner question: working scans inside the collection folder?
@@ -33,7 +34,6 @@ MAX_FOLDER_BYTES = 200  # a collection's limit too; file systems stop at 255
 TOO_MANY_BYTES = "This folder name is too long; shorten it."
 EXISTS = "This folder already exists"  # the notes that ask for a confirmation, not a change
 FILE_IN_THE_WAY = "A file with this name already exists in the base directory. Choose another name."
-CLEARED_AT_RESTART = ("/tmp", "/var/tmp", "/dev/shm", "/run")  # working scans would be lost
 MAX_LOOKED_AT = 5000  # entries read to count what an existing folder holds
 PICTURES = (".jpg", ".jpeg", ".tif", ".tiff", ".png")
 CHANGE_WORK = "Choose another place under More options (Working scans in)."
@@ -136,9 +136,9 @@ def _work_problem(base: Path, work: Path) -> str:
     real_work, real_base = _real(work), _real(base)
     if _within(real_work, real_base) or _within(real_base, real_work):
         return INSIDE_LIBRARY
-    for folder in CLEARED_AT_RESTART:
-        if _within(real_work, _real(Path(folder))):
-            return f"Working scans at {work} would be cleared at restart. {CHANGE_WORK}"
+    lost = places.lost_at_restart(real_work)  # by file system: /run/media/<user>/ is a drive
+    if lost:
+        return f"Working scans at {work} would be lost: {lost}. {CHANGE_WORK}"
     if not os.access(_nearest_existing(real_work), os.W_OK | os.X_OK):
         return f"Working scans cannot be written to {work}. {CHANGE_WORK}"
     return ""
