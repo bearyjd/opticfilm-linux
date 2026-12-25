@@ -588,9 +588,58 @@ def _check_render_receipts(manifest: BatchManifest, tray: TrayRecord) -> None:
             raise CleanupPolicyRefused("invalid delivery path; re-export before cleanup") from exc
         expected = _render_signature(defaults, root, "jpeg", defaults.jpeg_size)
         if record.render_signature != expected:
+            differs = _what_differs(defaults, root, record)
             raise CleanupPolicyRefused(
-                "export settings differ from released settings; re-export before cleanup"
+                f"export settings differ from released settings ({differs}); re-export before "
+                "cleanup"
             )
+
+
+# The settings with a few possible values: trying each one-setting change finds the one that
+# differs, since the receipt keeps only a hash of the settings (review of #183)
+_SETTING_TRIES: dict[str, tuple[object, ...]] = {
+    "jpeg_size": ("full", "3600"),
+    "rotation": (0, 90, 180, 270),
+    "mirror": (False, True),
+    "dpi": (600, 1200, 2400, 3600, 4800, 7200),
+    "mode": ("positive", "negative"),
+    "infrared": (False, True),
+    "remove_dust": (False, True),
+    "skip_blank": (False, True),
+}
+_SETTING_NAMES = {
+    "jpeg_size": "the JPEG size changed",
+    "rotation": "the slide orientation changed",
+    "mirror": "the mirroring changed",
+    "dpi": "the resolution changed",
+    "mode": "the film type changed",
+    "infrared": "infrared cleaning was switched",
+    "remove_dust": "dust removal was switched",
+    "skip_blank": "skipping empty frames was switched",
+}
+
+
+def _what_differs(defaults: BatchDefaults, root: Path, record: ExportRecord) -> str:
+    """Which one setting differs from the export's, in plain words, or a general phrase."""
+    try:
+        written = Path(record.export_path).parents[len(Path(record.path).parts) - 1]
+    except IndexError:
+        written = root
+    if written != root and record.render_signature == _render_signature(
+        defaults, written, "jpeg", defaults.jpeg_size
+    ):
+        return f"the export folder changed from {written}"
+    for field, values in _SETTING_TRIES.items():
+        for value in values:
+            if value == getattr(defaults, field):
+                continue
+            try:
+                other = dataclasses.replace(defaults, **{field: value})
+            except ValueError:
+                continue
+            if record.render_signature == _render_signature(other, root, "jpeg", other.jpeg_size):
+                return _SETTING_NAMES[field]
+    return "an enhancement setting such as color, grain or sharpening, or several settings"
 
 
 def _verify_release_evidence(manifest: BatchManifest, tray: TrayRecord) -> None:
@@ -691,24 +740,33 @@ def render_receipt_problem(manifest: BatchManifest, tray: TrayRecord) -> str:
     return ""
 
 
-def finish_committed_removal(store: BatchStore, number: int) -> int:
+def finish_committed_removal(store: BatchStore, number: int, *, approved_sweep: int = 0) -> int:
     """A finished tray whose removal was committed (``raw_removed``) but cut off: remove the
-    sweep folders it recorded, however far the cut-off removal got. Its exports are read back
-    first; links are removed, never followed. Returns the bytes freed."""
-    tray = _tray(store.snapshot(), number)
-    if not (tray.finished and tray.raw_removed):
-        raise CleanupPolicyRefused(f"tray {number} has no committed removal to finish")
-    _verify_export(tray, jpeg_only=False)
-    freed = 0
-    for sweep in tray.cleanup_sweeps:
-        path = store.sweep_dir(number, sweep)
-        if path.is_symlink() or path.is_file():
-            path.unlink()
-        elif path.is_dir():
-            freed += _folder_size(path)
+    sweep folders it recorded, however far the cut-off removal got, with the ordinary cleanup's
+    safeguards: the cleanup lock, a failed rollback retried first (a check that refused this raw
+    undoes the mark, and then the ordinary checks decide), checked folders only (never a link,
+    never outside the batch) and the exports read back first. A sweep folder it did not record
+    is left. Returns the bytes freed."""
+    with _CLEANUP_LOCK:
+        retry_cleanup_resets(store)
+        tray = _tray(store.snapshot(), number)
+        if not tray.raw_removed or not tray.cleanup_sweeps:
+            return _cleanup_raw(store, number, release_first=False, approved_sweep=approved_sweep)
+        if not tray.finished:
+            raise CleanupPolicyRefused(f"tray {number} has no committed removal to finish")
+        recorded = tuple(
+            path
+            for path in _checked_sweep_folders(store, number)
+            if path.name.removeprefix("sweep-").isdigit()
+            and int(path.name.removeprefix("sweep-")) in tray.cleanup_sweeps
+        )
+        _safe_receipt_paths(store, tray)
+        _verify_export(tray, jpeg_only=False)
+        freed = sum(_folder_size(path) for path in recorded)
+        for path in recorded:
             shutil.rmtree(path)
-    _record_cleanup_complete(store, tray)
-    return freed + drop_turn_masters(store, number)
+        _record_cleanup_complete(store, tray)
+        return freed + drop_turn_masters(store, number)
 
 
 def _recheck_released_raw(store: BatchStore, manifest: BatchManifest, number: int) -> None:

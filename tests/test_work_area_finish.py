@@ -540,3 +540,157 @@ def test_a_rejected_slide_with_an_old_receipt_does_not_refuse_either(collection)
     assert finish.finish_problems(store) == ()
     result = finish.finish_collection(store, expected=finish.shown(store))
     assert result.kept == () and not store.sweep_dir(1, 1).exists()
+
+
+# --- re-review of 4c72d87, points 5 to 8 ---
+
+
+def _cut_off_removal(store, monkeypatch):
+    """A finish whose removal was cut off after the mark: raw_removed, sweep folder still there."""
+    real = export.shutil.rmtree
+
+    def cut(_path):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(export.shutil, "rmtree", cut)
+    with pytest.raises(KeyboardInterrupt):
+        finish.finish_collection(store)
+    monkeypatch.setattr(export.shutil, "rmtree", real)
+    assert store.snapshot().trays[0].raw_removed and store.sweep_dir(1, 1).is_dir()
+
+
+def test_a_failed_rollback_is_retried_and_refused_raw_is_kept(collection, monkeypatch):
+    """Point 5: the raw check refused after the commit and the rollback could not be written.
+    The next finish retries the rollback first and never deletes the raw that check refused."""
+    store, _ = collection
+    real_delete, real_write = export._delete, BatchStore._write
+
+    def refuse_raw(*_a, **_k):
+        raise export.CleanupRefused("current raw sweep differs from the exports")
+
+    def delete(*args, **kwargs):
+        monkeypatch.setattr(export, "_verify_raw", refuse_raw)
+        monkeypatch.setattr(BatchStore, "_write", lambda *_a: (_ for _ in ()).throw(OSError(28)))
+        return real_delete(*args, **kwargs)
+
+    monkeypatch.setattr(export, "_delete", delete)
+    with pytest.raises(OSError):
+        finish.finish_collection(store)
+    monkeypatch.setattr(BatchStore, "_write", real_write)
+    monkeypatch.setattr(export, "_delete", real_delete)
+    assert store.snapshot().trays[0].raw_removed  # the mark the rollback could not undo
+    result = finish.finish_collection(store)
+    assert store.sweep_dir(1, 1).is_dir() and "raw" in " ".join(result.kept)
+    assert not store.snapshot().trays[0].raw_removed  # the rollback was retried first
+
+
+def test_a_committed_removal_never_deletes_through_a_linked_tray_folder(
+    collection, monkeypatch, tmp_path
+):
+    store, _ = collection
+    _cut_off_removal(store, monkeypatch)
+    outside = tmp_path / "bigdrive"
+    shutil.copytree(store.tray_dir(1), outside)
+    shutil.rmtree(store.tray_dir(1))
+    store.tray_dir(1).symlink_to(outside)
+    result = finish.finish_collection(store)
+    assert (outside / "sweep-1" / "scan").is_file() and "link" in " ".join(result.kept)
+
+
+def test_a_committed_removal_takes_the_cleanup_lock(collection, monkeypatch):
+    store, _ = collection
+    _cut_off_removal(store, monkeypatch)
+    held = []
+    real = export._CLEANUP_LOCK
+
+    class Watch:
+        def __enter__(self):
+            held.append(True)
+            return real.__enter__()
+
+        def __exit__(self, *exc):
+            return real.__exit__(*exc)
+
+    monkeypatch.setattr(export, "_CLEANUP_LOCK", Watch())
+    finish.finish_collection(store)
+    assert held and not store.sweep_dir(1, 1).exists()
+
+
+def test_the_shown_facts_are_compared_again_before_each_tray(collection, monkeypatch):
+    """Point 6: a slide rejected while tray 1 is removed keeps tray 2 and says why."""
+    store, _ = collection
+    _second_tray(store)
+    seen = finish.shown(store)
+    real = export.cleanup_raw
+
+    def then_reject(s, number, **kwargs):
+        freed = real(s, number, **kwargs)
+        if number == 1:
+            tray = s.snapshot().trays[1]
+            s.update_tray(
+                2,
+                slides=tuple(
+                    dataclasses.replace(x, status=PENDING, owner_decided=True)
+                    if x.position == 1
+                    else x
+                    for x in tray.slides
+                ),
+            )
+        return freed
+
+    monkeypatch.setattr(export, "cleanup_raw", then_reject)
+    result = finish.finish_collection(store, expected=seen)
+    assert not store.sweep_dir(1, 1).exists() and store.sweep_dir(2, 1).is_dir()
+    assert "Tray 2" in " ".join(result.kept) and "changed" in " ".join(result.kept)
+
+
+def test_a_lost_export_after_a_cut_off_removal_gives_advice_that_works(collection, monkeypatch):
+    """Point 7: the raw is partly removed, so "export it again" would be refused."""
+    store, jpeg = collection
+    _cut_off_removal(store, monkeypatch)
+    jpeg.unlink()
+    result = finish.finish_collection(store)
+    text = " ".join(result.kept)
+    assert "export it again" not in text
+    assert "cannot be exported again" in text and "backup" in text and "scan" in text
+    assert store.sweep_dir(1, 1).is_dir()
+
+
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [({"jpeg_size": "3600"}, "JPEG size"), ({"rotation": 90}, "slide orientation")],
+)
+def test_the_differing_export_setting_is_named(collection, change, named):
+    """Point 8: say which setting differs, not only that one does."""
+    store, _ = collection
+    store.update(
+        lambda m: dataclasses.replace(
+            m, defaults=dataclasses.replace(m.defaults, auto_export=True, **change)
+        )
+    )
+    assert any(named in p for p in finish.finish_problems(store))
+
+
+def test_another_export_folder_is_named(collection, tmp_path):
+    store, _ = collection
+    store.update(
+        lambda m: dataclasses.replace(
+            m,
+            defaults=dataclasses.replace(
+                m.defaults, auto_export=True, export_dir=str(tmp_path / "elsewhere")
+            ),
+        )
+    )
+    assert any("export folder" in p for p in finish.finish_problems(store))
+
+
+def test_an_unrecorded_sweep_folder_is_named_once_and_not_offered_forever(collection):
+    """Point 8: a sweep folder that was never part of the check is left, and said so once."""
+    store, _ = collection
+    finish.finish_collection(store)
+    stray = store.sweep_dir(1, 5)
+    stray.mkdir()
+    (stray / "scan").write_bytes(b"not part of the check")
+    assert not finish.sweeps_left(store)  # Finish is not offered again for it
+    result = finish.finish_collection(store)
+    assert "sweep-5" in " ".join(result.kept) and (stray / "scan").is_file()

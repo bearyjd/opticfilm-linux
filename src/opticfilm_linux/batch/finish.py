@@ -27,6 +27,19 @@ NOT_WORK_AREA = (
     "working scans."
 )
 KEEP_RAW = "Keep raw scans is on, so the working scans are kept."
+CHANGED_DURING = (
+    "Tray {names}: its working scans are kept: something changed since the check. Check the "
+    "collection again, then finish again."
+)
+UNRECORDED = (
+    "Tray {number}: {folders} was not part of this collection's check, so it was left. Remove "
+    "it yourself if you do not need it."
+)
+EXPORT_GONE = (
+    "Tray {number}: its working scans are kept: slide {position}'s exported file is changed or "
+    "missing, and the tray's raw scans are already partly removed, so it cannot be exported "
+    "again. Restore that file from a backup, or scan the holder again."
+)
 NOTHING_SCANNED = "Nothing has been scanned in this collection yet."
 CHANGED = "The collection changed while it was being checked; try again."
 SHOWN_CHANGED = (
@@ -216,14 +229,44 @@ def _mark_finished(store: BatchStore, evidence: BatchManifest) -> None:
 
 
 def _needs_cleaning(store: BatchStore, tray: TrayRecord) -> bool:
-    """Raw sweep folders still there: never cleaned, or a cleaning cut short."""
+    """Raw sweep folders still there: never cleaned, or a cleaning cut short. A committed removal
+    counts only the folders it recorded: one that appeared later is never part of a check."""
+    if tray.raw_removed and tray.cleanup_sweeps:
+        return any(_lexists(store.sweep_dir(tray.number, s)) for s in tray.cleanup_sweeps)
     return any(store.tray_dir(tray.number).glob("sweep-*"))
 
 
+def _lexists(path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def _unrecorded(store: BatchStore, tray: TrayRecord) -> tuple[str, ...]:
+    """Sweep folders of a committed removal that it did not record, by name: they are left."""
+    if not (tray.raw_removed and tray.cleanup_sweeps):
+        return ()
+    recorded = {f"sweep-{s}" for s in tray.cleanup_sweeps}
+    return tuple(
+        sorted(
+            p.name for p in store.tray_dir(tray.number).glob("sweep-*") if p.name not in recorded
+        )
+    )
+
+
+def _for_trays(seen: Shown, numbers: set[int]) -> Shown:
+    """Only the facts about ``numbers``: what is still to be removed."""
+    return Shown(
+        tuple(p for p in seen.rejected if p[0] in numbers),
+        tuple(p for p in seen.rescanned if p[0] in numbers),
+        tuple(p for p in seen.unlooked if p[0] in numbers),
+        tuple(n for n in seen.trays if n in numbers),
+    )
+
+
 def _remove(store: BatchStore, tray: TrayRecord, approved: Mapping[int, int]) -> int:
+    sweep = approved.get(tray.number, 0)
     if tray.raw_removed and tray.finished:  # committed earlier, cut off part way
-        return export.finish_committed_removal(store, tray.number)
-    return export.cleanup_raw(store, tray.number, approved_sweep=approved.get(tray.number, 0))
+        return export.finish_committed_removal(store, tray.number, approved_sweep=sweep)
+    return export.cleanup_raw(store, tray.number, approved_sweep=sweep)
 
 
 def _check_shown(store: BatchStore, expected: Shown | None) -> None:
@@ -259,17 +302,43 @@ def finish_collection(
     manifest = store.snapshot()
     if manifest.defaults.keep_raw:
         return FinishResult(0, (KEEP_RAW,))
+    freed, kept = _remove_trays(store, manifest, approved or {}, expected)
+    for tray in manifest.trays:  # said once; Finish is not offered again for them
+        if stray := _unrecorded(store, tray):
+            kept.append(UNRECORDED.format(number=tray.number, folders=", ".join(stray)))
+    return FinishResult(freed, tuple(kept))
+
+
+def _remove_trays(
+    store: BatchStore,
+    manifest: BatchManifest,
+    approved: Mapping[int, int],
+    expected: Shown | None,
+) -> tuple[int, list[str]]:
+    """Each tray in turn; one tray's doubt keeps that tray and the others still go. What was
+    shown is compared again before each tray, for the trays still to go (review of #183)."""
+    todo = [t for t in manifest.trays if _needs_cleaning(store, t)]
     freed, kept = 0, []
-    for tray in manifest.trays:
-        if not _needs_cleaning(store, tray):
-            continue
-        try:  # one tray's doubt keeps that tray; the others still go
-            freed += _remove(store, tray, approved or {})
+    for index, tray in enumerate(todo):
+        left = {t.number for t in todo[index:]}
+        if expected is not None and _for_trays(shown(store), left) != _for_trays(expected, left):
+            names = ", ".join(str(n) for n in sorted(left))
+            kept.append(CHANGED_DURING.format(names=names))
+            break
+        try:
+            freed += _remove(store, tray, approved)
         except export.ExportVerificationFailed as exc:
-            kept.append(
-                f"Tray {tray.number}: its working scans are kept: slide {exc.position}'s "
-                "exported file is changed or missing; export it again, then finish again."
-            )
+            kept.append(_export_kept(tray, exc.position))
         except (CleanupRefused, BatchError) as exc:
             kept.append(f"Tray {tray.number}: its working scans are kept: {exc}.")
-    return FinishResult(freed, tuple(kept))
+    return freed, kept
+
+
+def _export_kept(tray: TrayRecord, position: int) -> str:
+    """What really helps: once the raw is partly removed, exporting again is refused."""
+    if tray.raw_removed:
+        return EXPORT_GONE.format(number=tray.number, position=position)
+    return (
+        f"Tray {tray.number}: its working scans are kept: slide {position}'s exported file is "
+        "changed or missing; export it again, then finish again."
+    )
