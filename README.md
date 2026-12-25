@@ -1,4 +1,19 @@
+<div align="center">
+
+<img src="packaging/flatpak/io.github.bearyjd.OpticFilmLinux.svg" width="128" height="128" alt="">
+
 # opticfilm-linux
+
+Scan mounted slides on Linux, four at a time, and review them before you export.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.png">
+  <img src="docs/images/review-light.png" width="820" alt="The review window: trays on the left, a contact sheet of slides in the middle and one enlarged slide with Before, After and Accept buttons on the right">
+</picture>
+
+<sub>The desktop app in demo mode, with drawn pictures instead of real scans.</sub>
+
+</div>
 
 Native Linux support for the **Plustek OpticFilm 135i** film scanner (USB `07b3:1436`): scan a
 four-slide holder and get finished, enhanced slides.
