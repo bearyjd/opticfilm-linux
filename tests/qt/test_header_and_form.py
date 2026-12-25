@@ -481,11 +481,16 @@ def test_a_new_form_does_not_show_the_earlier_taken_name(banner_window, tmp_path
     assert smoke._prop(root, "newBatchNameTaken", "visible") is False
 
 
-def test_next_box_after_finish_box_reaches_the_form(banner_window, tmp_path):
+def test_finish_box_moves_on_in_the_batch_and_a_new_batch_still_starts_clean(
+    banner_window, tmp_path
+):
+    """Next box works inside the open batch; a new batch after a close never continues the
+    closed batch's collection or box (the owner's session of 2026-12-25)."""
     bridge, root = banner_window
     _open_new(bridge, root, tmp_path, "Reel", collection="Fam", box=3, section="a")
     smoke._wait(bridge, lambda: bridge.canFinishBox)
     bridge.finishBox(True)
     smoke._wait(bridge, lambda: bridge.box == 4)
     _close(bridge, root)
-    assert smoke._prop(root, "newBatchBox", "value") == 5
+    assert smoke._prop(root, "newBatchBox", "value") == 1
+    assert smoke._prop(root, "newBatchCollection", "text") == ""

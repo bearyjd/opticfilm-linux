@@ -35,9 +35,10 @@ Eject press: DriverScanner.status_reading -> StatusPoller edge -> Controller.tic
 app.py 226 main(argv), scanner_factory(fake_sweep), load_command_text(), create_engine, window geometry
 bridge.py 616 Bridge QObject: properties from AppState, slots -> Controller; start_bridge.py (new batch), selection.py,
 sheet.py (contact-sheet rows), models.py, images.py, destination.py (debounced path checks off the Qt thread), settings.py
-qml/ (28): Main, MainPage, StartPage, TrayPane/TrayQueue, SheetView, SlideThumb, InspectorPanel, ReviewDrawer,
+qml/ (33): Main, MainPage, StartPage + StartHeader (icon, title, SunsetBars), TrayPane/TrayQueue, SheetView, SlideThumb, InspectorPanel, ReviewDrawer,
 MetadataStrip + TrayMetaDialog + EstimatedDateField (description/date), ScanOpeningsSelector, Export/FreeSpace/
-LoadHelp/EmptyFrames/Orientation dialogs, FirstLoadCard, StatusArea, Theme.
+LoadHelp/EmptyFrames/Orientation dialogs (DialogTitleFont), FirstLoadCard, StatusArea, PillButton + SoftButton,
+Theme (colours, sizes, display font from fonts/).
 
 ## Flows
 Export: ExportDialog -> Bridge.startExport(folder_url, fmt) -> Controller.export -> jobs.run_export -> ExportView.

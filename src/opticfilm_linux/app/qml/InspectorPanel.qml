@@ -75,6 +75,7 @@ QQC2.ScrollView {
             Layout.margins: Theme.spacing
             text: qsTr("INSPECTOR")
             color: Theme.muted
+            font.family: Theme.displayFont
             font.pixelSize: Theme.fontSmall
         }
         QQC2.Label {
@@ -85,6 +86,7 @@ QQC2.ScrollView {
             wrapMode: Text.Wrap
             text: panel.count ? qsTr("%1 selected").arg(panel.count) : qsTr("Select a slide to inspect")
             color: Theme.text
+            font.family: Theme.displayFont
             font.pixelSize: Theme.fontHeading
         }
         RowLayout {
@@ -99,7 +101,7 @@ QQC2.ScrollView {
                 text: qsTr("Accept")
                 onClicked: bridge.setSelectionAccepted(true)
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "unacceptSelection"
                 text: qsTr("Unaccept")
                 onClicked: bridge.setSelectionAccepted(false)
@@ -156,14 +158,14 @@ QQC2.ScrollView {
                         color: Theme.muted
                     }
                 }
-                QQC2.Button {
+                SoftButton {
                     objectName: "restoreEmptySlide"
                     visible: panel.slide.status === "blank"
                     enabled: !bridge.readonly
                     text: qsTr("Use as slide")
                     onClicked: bridge.setAccepted(panel.slide.tray, panel.slide.position, true)
                 }
-                QQC2.Button {
+                SoftButton {
                     objectName: "markEmpty_" + (panel.slide.position || 0)
                     text: qsTr("Mark empty")
                     enabled: !bridge.readonly && panel.slide.status !== "blank" && panel.slide.status !== "skipped"
@@ -178,19 +180,19 @@ QQC2.ScrollView {
             enabled: panel.count > 0 && !bridge.readonly
             spacing: Theme.spacingSmall
             RowLayout {
-                QQC2.Button {
+                SoftButton {
                     objectName: "rejectSelection"
                     text: qsTr("Reject")
                     onClicked: bridge.setSelectionStatus("rejected")
                 }
-                QQC2.Button {
+                SoftButton {
                     objectName: "needsLookSelection"
                     text: qsTr("Needs look")
                     onClicked: bridge.setSelectionStatus("needs_look")
                 }
             }
             RowLayout {
-                QQC2.Button {
+                SoftButton {
                     objectName: "rotateSelectionLeft"
                     text: "↶"
                     implicitWidth: Theme.controlHeight
@@ -201,7 +203,7 @@ QQC2.ScrollView {
                     QQC2.ToolTip.text: qsTr("Rotate left")
                     onClicked: bridge.rotateSelection(-1)
                 }
-                QQC2.Button {
+                SoftButton {
                     objectName: "rotateSelectionRight"
                     text: "↷"
                     implicitWidth: Theme.controlHeight
@@ -212,7 +214,7 @@ QQC2.ScrollView {
                     QQC2.ToolTip.text: qsTr("Rotate right")
                     onClicked: bridge.rotateSelection(1)
                 }
-                QQC2.Button {
+                SoftButton {
                     objectName: "mirrorSelection"
                     text: qsTr("Mirror")
                     checkable: false
@@ -224,20 +226,20 @@ QQC2.ScrollView {
             SettingSlider { field: "color"; settingField: "color_strength"; label: qsTr("Colour strength"); fallback: 1 }
             SettingSlider { field: "grain"; settingField: "grain_strength"; label: qsTr("Grain reduction"); fallback: 0.3 }
             SettingSlider { field: "sharpen"; settingField: "sharpen_amount"; label: qsTr("Sharpening"); maximum: 2; fallback: 0.5 }
-            QQC2.Button {
+            SoftButton {
                 objectName: "resetSelection"
                 Layout.fillWidth: true
                 text: qsTr("Reset to auto")
                 onClicked: bridge.resetSelection()
             }
-            QQC2.Button {
+            SoftButton {
                 objectName: "reexportSelection"
                 Layout.fillWidth: true
                 text: qsTr("Re-export selected")
                 onClicked: panel.reexportRequested()
             }
         }
-        QQC2.Button {
+        SoftButton {
             objectName: "editMetaButton"
             Layout.fillWidth: true
             text: qsTr("Edit description / date")
@@ -245,7 +247,7 @@ QQC2.ScrollView {
             enabled: !bridge.readonly && panel.count > 0
             onClicked: panel.metaEditRequested()
         }
-        QQC2.Button {
+        SoftButton {
             objectName: "rescanSelectionTray"
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing
@@ -254,7 +256,7 @@ QQC2.ScrollView {
             enabled: panel.singleTray > 0 && bridge.canScan && !bridge.readonly
             onClicked: panel.rescanRequested()
         }
-        QQC2.Button {
+        SoftButton {
             objectName: "undoSelection"
             Layout.fillWidth: true
             Layout.margins: Theme.spacing

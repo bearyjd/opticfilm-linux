@@ -81,7 +81,7 @@ def test_raw_removal_uses_contrasting_danger_and_rightmost_confirmation(
     buttons = _buttons(dialog)
     accept = next(button for button in buttons if button["text"] == affirmative)
     cancel = next(button for button in buttons if button["text"] == "Cancel")
-    assert QColor(accept["background"]).name() == ("#ff9a9a" if theme == "dark" else "#a8201a")
+    assert QColor(accept["background"]).name() == ("#ff95a3" if theme == "dark" else "#ad1f1f")
     assert _contrast(QColor(accept["background"]), QColor(accept["label"])) >= 4.5
     assert cancel["flat"] and not accept["flat"]
     assert accept["x"] > cancel["x"]

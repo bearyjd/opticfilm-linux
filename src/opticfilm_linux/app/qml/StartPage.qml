@@ -86,31 +86,25 @@ Kirigami.ScrollablePage {
             prefilled = true;
     }
     onParentFolderChanged: fillName()
-    // Starts from the previous batch's filing fields, only where a field is still at its default
-    function prefillFromLastBatch() {
-        if (collectionField.text === "")
-            collectionField.text = bridge.lastCollection;
-        if (albumField.text === "")
-            albumField.text = bridge.lastAlbum;
-        if (sectionField.text === "a" && bridge.lastSection !== "")
-            sectionField.text = bridge.lastSection;
-        if (sectionSizeField.value === 140 && bridge.lastSectionSize > 0)
-            sectionSizeField.value = bridge.lastSectionSize;
-        if (boxField.value === 1)
-            boxField.value = bridge.nextBox;
-        if (bridge.nextBox > 1)
-            prefilled = true;
+    // Asks whether the export folder already holds another batch; the folder Switch collection
+    // carries is the closed batch's own on purpose, so it is not asked about
+    function checkExportFolder() {
+        const carried = switching && exportFolder.toString() === carry.exportFolder;
+        bridge.checkExportFolder(carried ? "" : exportFolder.toString());
     }
+    onExportFolderChanged: checkExportFolder()
     onAutomaticExportInputsChanged: bridge.checkAutomaticExport(...automaticExportInputs)
     readonly property var batchNameInputs: [parentFolder.toString(), nameField.text]
     onBatchNameInputsChanged: bridge.checkBatchName(...batchNameInputs)
     Component.onCompleted: {
-        exportFolder = switching ? carry.exportFolder : bridge.lastExportFolder;
+        // A new batch never starts with the previous batch's collection, filing fields or export
+        // folder: they filed a new batch's pictures into the old collection (owner's session,
+        // 2026-12-25). Switch collection carries what it needs on purpose.
+        exportFolder = switching ? carry.exportFolder : "";
         if (carriesFolder)
             parentFolder = carry.parent;
-        else if (!switching)
-            prefillFromLastBatch();
         formReady = true;
+        checkExportFolder(); // drops the answer about an earlier form
         bridge.checkBatchName(...batchNameInputs); // drops the answer about an earlier form
         if (!switching)
             bridge.requestParentPrefill();
@@ -145,18 +139,14 @@ Kirigami.ScrollablePage {
         ErrorBanner {
             Layout.fillWidth: true
         }
-        Kirigami.Heading {
-            text: qsTr("OpticFilm Linux")
-            level: 1
-        }
-        QQC2.Label {
-            font.pixelSize: Theme.fontBody
-            text: qsTr("Scan four-slide trays, review the results and export finished slides.")
-            color: Theme.muted
+        StartHeader {
+            Layout.fillWidth: true
         }
         Kirigami.Heading {
             text: page.switching ? qsTr("Switch collection") : qsTr("New batch")
             level: 2
+            font.family: Theme.displayFont
+            font.weight: Theme.displayWeight
         }
         Card {
             objectName: "newBatchCard"
@@ -402,6 +392,15 @@ Kirigami.ScrollablePage {
                         onClicked: exportFolderDialog.open()
                     }
                 }
+                QQC2.Label {
+                    objectName: "exportFolderNote"
+                    color: Theme.warn
+                    font.pixelSize: Theme.fontBody
+                    visible: text !== ""
+                    text: bridge.exportFolderNote
+                    wrapMode: Text.Wrap
+                    Layout.maximumWidth: Theme.gu * 28
+                }
                 QQC2.ComboBox {
                     id: exportFormatBox
                     objectName: "newBatchExportFormat"
@@ -580,6 +579,8 @@ Kirigami.ScrollablePage {
         Kirigami.Heading {
             text: qsTr("Recent batches")
             level: 2
+            font.family: Theme.displayFont
+            font.weight: Theme.displayWeight
         }
         QQC2.Label {
             font.pixelSize: Theme.fontBody
