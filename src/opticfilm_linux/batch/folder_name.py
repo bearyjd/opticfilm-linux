@@ -1,0 +1,133 @@
+"""A folder name proposed from what the owner typed about a collection.
+
+The owner's convention: the date first, then the topics joined by ``+``, the words of a topic
+joined by ``-``, all lower case: "Summer 1974, Lake Como, Anna and Peter" becomes
+``summer-74-lake-como+anna+peter``, and a name already written that way comes back unchanged.
+
+- Date: read once, by ``guess.read_text``, the same reading that fills the form's date, so the
+  folder and the saved date always agree. ``mon-YY`` for a year and month, ``season-YY`` for a
+  season said directly before the year, ``YY-YY`` for a range of years, the full year for a
+  year alone; four digits where two could be 19YY or 20YY. What the date stands for is taken
+  out of the words once; everything else, other years included, stays. No date saved means no
+  prefix, and then every word stays as typed.
+- A name already in the convention ("summer-1974-harbor-1974+ann+bob") is kept byte for byte.
+- Topics: split at commas, semicolons, colons, line breaks, "+", "&", "and", "or", and a slash
+  between words. A preposition left dangling at either end of a topic ("Bergen in") is dropped.
+- Words: any character that is not a letter, digit or combining mark separates words
+  ("Smith-Jones", "St.Moritz"), so no separator, dot or control character reaches the name; an
+  apostrophe is dropped ("Grandma's" is ``grandmas``). Letters outside ASCII are kept.
+
+Pure and deterministic, never raises; the result is only a proposal for an editable field.
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from opticfilm_linux.batch.guess import Reading, read_text
+from opticfilm_linux.batch.metadata import LATEST_YEAR_BACK, EstimatedDate
+
+MAX_FOLDER = 64
+MAX_BYTES = 200
+
+MONTH_LABELS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_SEASON_LABELS = {"autumn": "fall"}
+_DANGLING = frozenset("in at on of from during around circa ca and or the".split())
+_TOPIC_BREAK = re.compile(r"[,;:+&\n\r]|(?<!\d)/|/(?!\d)|\band\b|\bor\b", re.IGNORECASE)
+_APOSTROPHES = "'’"
+
+
+@dataclass(frozen=True)
+class FolderReading:
+    name: str  # the proposed folder name, "" when nothing usable was typed
+    date: EstimatedDate | None  # the date the form saves, from the same reading
+
+
+def _words(topic: str) -> list[str]:
+    words, current = [], []
+    for ch in topic:
+        if ch in _APOSTROPHES:
+            continue
+        if unicodedata.category(ch)[0] in "LNM":
+            current.append(ch)
+        elif current:
+            words.append("".join(current).lower())
+            current = []
+    if current:
+        words.append("".join(current).lower())
+    return words
+
+
+def _strip_dangling(words: list[str]) -> list[str]:
+    while words and words[0] in _DANGLING:
+        words = words[1:]
+    while words and words[-1] in _DANGLING:
+        words = words[:-1]
+    return words
+
+
+def _two_digits(year: int, hi: int) -> str:
+    """``72`` when it can only be read back as 1972, else the full year (``2005``)."""
+    return f"{year % 100:02d}" if year < 2000 and 2000 + year % 100 > hi else str(year)
+
+
+def _prefix(reading: Reading, hi: int) -> str:
+    date = reading.guess.date
+    if date is None:
+        return ""
+    if reading.years is not None:
+        first, last = reading.years
+        return f"{first % 100:02d}-{last % 100:02d}"
+    if date.month is not None:
+        return f"{MONTH_LABELS[date.month - 1]}-{_two_digits(date.year, hi)}"
+    if reading.season:
+        season = _SEASON_LABELS.get(reading.season, reading.season)
+        return f"{season}-{_two_digits(date.year, hi)}"
+    return str(date.year)
+
+
+def _fits(name: str) -> bool:
+    return len(name) <= MAX_FOLDER and len(name.encode("utf-8")) <= MAX_BYTES
+
+
+def _cap(name: str) -> str:
+    if _fits(name):
+        return name
+    head = name[:MAX_FOLDER]
+    while not _fits(head):
+        head = head[:-1]
+    cut = max(head.rfind("+"), head.rfind("-"))
+    return (head[:cut] if cut > 0 else head).rstrip("+-")
+
+
+def read_folder(text: str, *, this_year: int | None = None) -> FolderReading:
+    """The proposed folder name for ``text`` and the date the form saves, from one reading."""
+    year = this_year if this_year is not None else datetime.date.today().year
+    reading = read_text(text if isinstance(text, str) else "", this_year=year)
+    if reading.kept:  # already in the convention: as typed
+        return FolderReading(_cap(reading.scanned), reading.guess.date)
+    prefix = _prefix(reading, year - LATEST_YEAR_BACK)
+    plain = unicodedata.normalize("NFKC", reading.rest)  # "ﬁ" is fi, "①" is 1
+    topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
+    body = "+".join("-".join(words) for words in topics if words)
+    name = f"{prefix}-{body}" if prefix and body else prefix or body
+    name = _cap(unicodedata.normalize("NFC", name).lstrip("."))
+    return FolderReading(_unambiguous(name, reading, year), reading.guess.date)
+
+
+def _unambiguous(name: str, reading: Reading, year: int) -> str:
+    """A name built from words that happens to start like a convention date ("may-72-harbor"
+    from "may 72, harbor", which saved no date) is joined with "+" there, so it never reads back
+    as a date the text did not save. Every word stays."""
+    again = read_text(name, this_year=year)
+    if again.kept and again.guess.date is not None and again.guess.date != reading.guess.date:
+        return name.replace("-", "+", 1)
+    return name
+
+
+def folder_name(text: str, *, this_year: int | None = None) -> str:
+    """The proposed folder name for ``text``, or "" when nothing usable was typed."""
+    return read_folder(text, this_year=this_year).name
