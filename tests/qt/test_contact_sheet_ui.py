@@ -221,8 +221,8 @@ def test_queue_error_tracks_theme_with_readable_contrast(sheet_window, selected)
     _wait(bridge, lambda: _visual(queue, "trayError2") is not None)
     error = _visual(queue, "trayError2")
     for theme, expected, background in [
-        ("dark", "#ff9a9a", "#39465b" if selected else "#171b24"),
-        ("light", "#a8201a", "#dce4ef" if selected else "#f1f4f9"),
+        ("dark", "#ff95a3", "#43384e" if selected else "#17141c"),
+        ("light", "#ad1f1f", "#e8dcc9" if selected else "#f8f3ea"),
     ]:
         bridge.setTheme(theme)
         QTest.qWait(50)

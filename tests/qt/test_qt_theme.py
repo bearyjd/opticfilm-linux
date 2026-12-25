@@ -130,8 +130,8 @@ def test_components_and_native_controls_repaint_in_both_themes(qapp, tmp_path):
         assert all(item is not None for item in items.values())
         snapshots = {}
         for mode, surface, accent, text, track, window in [
-            ("dark", "#232a38", "#83b4ff", "#f1f5fc", "#39465b", "#171b24"),
-            ("light", "#ffffff", "#255caa", "#172133", "#dce4ef", "#f1f4f9"),
+            ("dark", "#231e2b", "#ffb04a", "#fbf3e6", "#43384e", "#17141c"),
+            ("light", "#fffdf9", "#7a1f6b", "#26122f", "#e8dcc9", "#f8f3ea"),
         ]:
             bridge.setTheme(mode)
             QTest.qWait(150)
