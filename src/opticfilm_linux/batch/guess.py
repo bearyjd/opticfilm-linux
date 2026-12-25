@@ -297,7 +297,7 @@ def _take_day_range(found: _Found, m: re.Match[str]) -> bool:
             f"{_MONTH_NAMES[month - 1]} {year}, so only the year was guessed"
         )
         return True
-    _add(found, "single", m, year, month=month, only=((m.start("d1"), m.end("d2")), m.span("y")))
+    _add(found, "single", m, year, month=month, only=(m.span("y"),))  # the days stay, as above
     found.notes.append(
         f"the days ({first}-{last}) in {m.group(0)} were dropped; only year and month are kept"
     )
@@ -369,7 +369,8 @@ def _scan_days(text: str, found: _Found) -> str:
         if month is None:
             return False
         _note_name(found, m["m"])
-        return _add_day(found, m, int(m["y"]), month, int(m["d"]), (m.span("d"), m.span("y")))
+        # year only: the month word stays in the name, so its day stays with it (review of #191)
+        return _add_day(found, m, int(m["y"]), month, int(m["d"]), (m.span("y"),))
 
     text = _blank(_RE_MON_DAY_RANGE, text, lambda m: _take_day_range(found, m))
     text = _blank(_RE_DAY_RANGE_MON, text, lambda m: _take_day_range(found, m))

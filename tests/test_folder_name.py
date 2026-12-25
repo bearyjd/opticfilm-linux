@@ -205,3 +205,19 @@ def test_a_name_never_reads_back_as_a_date_the_text_did_not_save(text):
     again = read_folder(reading.name, this_year=2026)
     assert again.date == reading.date
     assert again.name == reading.name
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("June 28 - July 5, 1972 lake", "1972-june-28-july-5+lake"),
+        ("June 28 - July 5 1972", "1972-june-28-july-5"),
+        ("Oct 10 and Nov 3, 1972", "1972-oct-10+nov-3"),
+    ],
+)
+def test_a_day_stays_with_its_month_when_only_the_year_is_saved(text, expected):
+    """Review of #191, point 5: when only the year is saved, the month word stays in the name, so
+    its day number stays too; nothing typed is lost."""
+    reading = read_folder(text, this_year=2026)
+    assert reading.date == E(1972)
+    assert reading.name == expected
