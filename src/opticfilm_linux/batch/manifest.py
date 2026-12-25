@@ -53,7 +53,7 @@ def to_json(manifest: BatchManifest) -> str:
             del data[key]
     if not data["description"]:
         del data["description"]
-    _omit_tray_defaults(data)
+    _omit_tray_defaults(data["trays"])
     return json.dumps(data, indent=2)
 
 
@@ -65,8 +65,12 @@ def _omit_meta(record: dict[str, Any]) -> None:
         del record["meta"]
 
 
-def _omit_tray_defaults(data: dict[str, Any]) -> None:
-    for tray in data["trays"]:
+def _omit_tray_defaults(trays: list[dict[str, Any]]) -> None:
+    for tray in trays:
+        if tray["before_rescan"] is None:
+            del tray["before_rescan"]
+        else:
+            _omit_tray_defaults([tray["before_rescan"]])
         if tray["evidence"] is None:
             del tray["evidence"]
         if tray["location"] is None:
@@ -79,6 +83,7 @@ def _omit_tray_defaults(data: dict[str, Any]) -> None:
             ("auto_failed", ()),
             ("auto_flagged", ()),
             ("skipped", ()),
+            ("base_sweep", 1),
         ):
             if tray[key] == default:
                 tray.pop(key)
@@ -240,7 +245,17 @@ def _tray(data: dict[str, Any]) -> TrayRecord:
         evidence=_evidence(data.get("evidence")),
         meta=_meta(data),
         skipped=_skipped(data),
+        base_sweep=_base_sweep(data),
+        before_rescan=_tray(data["before_rescan"]) if data.get("before_rescan") else None,
     )
+
+
+def _base_sweep(data: dict[str, Any]) -> int:
+    """Absent means 1, so a tray re-scanned by an older version still waits for the owner."""
+    value = data.get("base_sweep", 1)
+    if type(value) is not int or value < 1:
+        raise ManifestFormatError("base_sweep must be a positive integer")
+    return value
 
 
 def _skipped(data: dict[str, Any]) -> tuple[int, ...]:

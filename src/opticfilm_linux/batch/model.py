@@ -212,6 +212,8 @@ class TrayRecord:
     evidence: ScanEvidence | None = None
     meta: MetaOverride = MetaOverride()
     skipped: tuple[int, ...] = ()  # holder openings not scanned on purpose, ascending
+    base_sweep: int = 1  # a later sweep replaced an earlier one: see ``rescan.needs_approval``
+    before_rescan: TrayRecord | None = None  # until a re-scan is ready to review
 
     def __post_init__(self) -> None:
         check_skipped(self.skipped)

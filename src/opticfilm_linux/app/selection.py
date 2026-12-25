@@ -32,9 +32,11 @@ class Selection:
 class UndoEntry:
     label: str
     before: Mapping[SlideKey, SlideSnapshot]
+    sweeps: Mapping[int, int] = MappingProxyType({})  # tray to the sweep version edited
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "before", MappingProxyType(dict(self.before)))
+        object.__setattr__(self, "sweeps", MappingProxyType(dict(self.sweeps)))
 
 
 @dataclass(frozen=True)

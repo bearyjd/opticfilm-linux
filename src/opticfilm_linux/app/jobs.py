@@ -1,7 +1,7 @@
 """Long-running jobs (export, free disk space) that report progress as immutable views."""
 
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -189,6 +189,8 @@ def _candidates_view(found: tuple[FreeableTray, ...]) -> FreeSpaceView:
     return FreeSpaceView(
         trays=tuple((f.number, f.bytes) for f in found),
         total_bytes=sum(f.bytes for f in found),
+        sweeps=tuple((f.number, f.sweep_version) for f in found),
+        rescanned=tuple(f.number for f in found if f.rescanned),
     )
 
 
@@ -199,6 +201,7 @@ def run_free_space(
     numbers: Collection[int],
     *,
     release_first: bool = False,
+    sweeps: Mapping[int, int] | None = None,
 ) -> None:
     """Remove the raw scans of the confirmed trays; the final view carries the bytes freed."""
     before = raw_inventory(store, numbers)
@@ -223,7 +226,12 @@ def run_free_space(
     publish(FreeSpaceView(base.trays, base.total_bytes, running=True, done=0, total=total))
     try:
         freed = free_space(
-            store, on_progress=progress, cancel=cancel, only=numbers, release_first=release_first
+            store,
+            on_progress=progress,
+            cancel=cancel,
+            only=numbers,
+            release_first=release_first,
+            sweeps=sweeps,
         )
     except BaseException as exc:
         _publish_cleanup_failure(store, numbers, before, base, publish, exc)

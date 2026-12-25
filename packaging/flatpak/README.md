@@ -39,7 +39,7 @@ No build has been run (not built). `flatpak-builder` is installed here; only the
 - `of135i watch` processes on the host stay invisible to the app inside the sandbox (own process
   namespace), so the check for a hand-started watcher cannot see them there.
 - Packaging files: `io.github.bearyjd.OpticFilmLinux.desktop`, `.metainfo.xml` (GPL-3.0-or-later,
-  matching `LICENSE`; release 0.1.0) and `.svg` (a simple placeholder icon) are installed by the
+  matching `LICENSE`; release 0.1.0) and `.svg` (the app icon: a mounted slide under the scanning light) are installed by the
   manifest to the standard `share/` paths. The test `tests/test_flatpak_packaging_files.py` lints
   them and runs `desktop-file-validate` and `appstreamcli validate --no-net` when installed.
   No build has been run, so the install commands themselves are unexercised.
