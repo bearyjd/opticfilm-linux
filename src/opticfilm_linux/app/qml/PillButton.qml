@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
-import org.kde.kirigami as Kirigami
+import QtQuick.Controls.impl
 
 QQC2.Button {
     id: control
@@ -26,10 +26,16 @@ QQC2.Button {
 
     contentItem: RowLayout {
         spacing: Theme.spacingSmall
-        Kirigami.Icon {
+        // Qt's own icon image, as the Basic button draws icons: it recolours every icon with the
+        // label's colour whatever the platform theme. Kirigami.Icon's colour only reaches icons
+        // the KDE platform theme recolours, so a pill icon elsewhere kept its theme grey.
+        IconImage {
+            objectName: "pillIcon"
             visible: control.icon.name !== ""
-            source: control.icon.name
+            name: control.icon.name
             color: control.labelColor
+            sourceSize.width: Theme.iconSmall
+            sourceSize.height: Theme.iconSmall
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredWidth: Theme.iconSmall
             Layout.preferredHeight: Theme.iconSmall

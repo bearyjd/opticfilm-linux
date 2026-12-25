@@ -6,6 +6,8 @@ import org.kde.kirigami as Kirigami
 
 QtObject {
     property bool dark: true
+    // The desktop asks for high contrast: controls keep the outlines the Basic style draws then.
+    property bool highContrast: Qt.styleHints.accessibility.contrastPreference === Qt.HighContrast
 
     readonly property color window: dark ? "#17141c" : "#f8f3ea"
     readonly property color card: dark ? "#231e2b" : "#fffdf9"

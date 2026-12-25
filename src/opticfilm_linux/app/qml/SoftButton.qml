@@ -11,7 +11,8 @@ QQC2.Button {
         radius: Theme.controlRadius
         visible: !control.flat || control.down || control.checked || control.highlighted || control.visualFocus
         color: control.checked || control.highlighted ? (control.down ? Theme.pressedAccent : Theme.accent) : control.down ? Theme.line : control.flat ? "transparent" : Theme.track
-        border.width: control.visualFocus ? 2 : 0
-        border.color: control.checked || control.highlighted ? Theme.text : Theme.accent
+        // As the Basic button: a one-pixel outline when the desktop asks for high contrast.
+        border.width: control.visualFocus ? 2 : Theme.highContrast ? 1 : 0
+        border.color: !control.visualFocus ? Theme.text : control.checked || control.highlighted ? Theme.text : Theme.accent
     }
 }
