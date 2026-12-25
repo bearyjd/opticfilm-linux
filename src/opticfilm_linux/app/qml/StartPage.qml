@@ -51,7 +51,7 @@ Kirigami.ScrollablePage {
     // the quick path, where the scan follows only once the scanner is ready with a holder loaded
     readonly property bool scanOnCreate: switching ? showsScan : quick
     // the trimmed name the plan uses, so the check looks where the create will write
-    readonly property var folderInputs: [libraryFolder.toString(), bridge.workFolder, plan.folder]
+    readonly property var folderInputs: [libraryFolder.toString(), plan.folder]
     onFolderInputsChanged: if (quick) bridge.checkCollectionFolder(...folderInputs)
     function shownPath(url) {
         return decodeURIComponent(url.toString().replace("file://", ""));
@@ -414,19 +414,6 @@ Kirigami.ScrollablePage {
                     objectName: "newBatchMoreOptions"
                     visible: page.quick
                     text: qsTr("More options")
-                    onCheckedChanged: if (checked) bridge.measureWorkArea()
-                }
-                QQC2.Label {
-                    objectName: "newBatchWorkFolder"
-                    visible: page.quick && moreOptionsBox.checked
-                    Kirigami.FormData.label: qsTr("Work area:")
-                    // chosen by the app; removed per collection when the owner finishes it
-                    text: qsTr("%1 (%2). Working scans are removed when you finish the collection.").arg(bridge.workFolder).arg(bridge.workAreaSize)
-                    textFormat: Text.PlainText
-                    color: Theme.muted
-                    font.pixelSize: Theme.fontBody
-                    wrapMode: Text.WrapAnywhere
-                    Layout.maximumWidth: Theme.gu * 28
                 }
                 QQC2.CheckBox {
                     id: boxFoldersBox

@@ -13,7 +13,7 @@ pytestmark = pytest.mark.qt
 pytest.importorskip("PySide6")
 
 import test_qt_smoke as smoke
-from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QMetaObject, QObject, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from switch_rig import Form, Rig, saved, url
@@ -49,12 +49,6 @@ def make(qapp, sweep600_dir, tmp_path):
     yield build
     for rig in rigs:
         rig.close()
-
-
-@pytest.fixture
-def work(tmp_path) -> Path:
-    """The app's work area under the test's own XDG_DATA_HOME (tests/conftest.py)."""
-    return tmp_path / "xdg-data" / "opticfilm-linux" / "work"
 
 
 @pytest.fixture
@@ -95,7 +89,7 @@ def test_choosing_a_base_directory_is_remembered_and_shortens_the_form(make, bas
     assert str(base) in form.get("newBatchLibraryPath")
 
 
-def test_the_description_names_the_folder_and_fills_description_and_date(make, base, work):
+def test_the_description_names_the_folder_and_fills_description_and_date(make, base):
     rig = make(base)
     form = describe(rig)
     rig.wait(lambda: form.get("newBatchName") == FOLDER)
@@ -103,7 +97,7 @@ def test_the_description_names_the_folder_and_fills_description_and_date(make, b
     assert form.get("newBatchYear") == "1974"
     export = form.get("newBatchExportPath")
     assert export == str(base / FOLDER)
-    assert form.get("newBatchWorkPath") == str(work / FOLDER)
+    assert form.get("newBatchWorkPath") == str(base / FOLDER / "working-scans")
 
 
 def test_a_folder_name_edited_by_hand_no_longer_follows_the_description(make, base):
@@ -248,14 +242,29 @@ def test_a_folder_check_that_fails_outright_blocks_create_and_says_so(make, base
     assert form.get("createBatch", "enabled") is False
 
 
-def test_a_base_directory_holding_the_work_area_is_refused(make, tmp_path):
-    rig = make(tmp_path / "xdg-data")
+def test_there_is_one_folder_choice_and_no_working_scans_place_to_pick(make, base):
+    """Owner, 2026-12-25: one folder; the working scans go in its subfolder, never asked for."""
+    rig = make(base)
     form = describe(rig)
-    rig.wait(lambda: form.get("newBatchPlanProblem") == quick_batch.INSIDE_LIBRARY)
+    form.set("newBatchMoreOptions", True, "checked")
+    rig.settle(0.2)
+    # the old "Working scans in" row is gone
+    assert rig.root.findChild(QObject, "newBatchWorkFolder") is None
+    assert form.get("newBatchWorkPath") == str(base / FOLDER / "working-scans")
+
+
+def test_an_unfinished_batch_in_the_collection_folder_blocks_create(make, base):
+    (base / FOLDER / "working-scans").mkdir(parents=True)
+    (base / FOLDER / "working-scans" / "batch.json").write_text("{}")
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: "already holds a batch" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
     assert form.get("createBatch", "enabled") is False
 
 
-def test_one_click_creates_everything_and_scans_once(make, base, work):
+def test_one_click_creates_everything_and_scans_once(make, base, tmp_path):
+    work = base / FOLDER / "working-scans"
     rig = make(base)
     form = describe(rig)
     assert form.get("createBatch") == "Create and scan"
@@ -264,18 +273,20 @@ def test_one_click_creates_everything_and_scans_once(make, base, work):
     rig.wait(lambda: rig.scans == 1 and rig.bridge.trays.rowCount() == 1)
     rig.settle()
     assert rig.scans == 1
-    assert rig.bridge._state.batch_dir == work / FOLDER
-    manifest = saved(work / FOLDER)
+    assert rig.bridge._state.batch_dir == work
+    manifest = saved(work)
     assert manifest["name"] == FOLDER
     assert manifest["defaults"]["export_dir"] == str(base / FOLDER)
     assert (manifest["description"], manifest["date"]) == (DESCRIPTION, "1974")
     assert manifest["work_area"] is True and manifest["version"] == 2
     assert not manifest["defaults"].get("keep_raw", False)  # cleaned on Finish collection
-    assert not (base / FOLDER / "batch.json").exists()  # the library holds JPEGs only
-    assert quick_batch.remembered_places(rig.prefs)[0] == base
+    assert not (base / FOLDER / "batch.json").exists()  # only in its working-scans subfolder
+    assert (work / ".nomedia").exists()
+    assert quick_batch.remembered_places(rig.prefs) == (base, False)
 
 
-def test_box_and_section_folders_file_under_the_collection(make, base, work):
+def test_box_and_section_folders_file_under_the_collection(make, base, tmp_path):
+    work = base / FOLDER / "working-scans"
     rig = make(base, box_folders=True)
     form = describe(rig)
     rig.wait(lambda: form.get("newBatchBox", "visible") is True)
@@ -283,12 +294,12 @@ def test_box_and_section_folders_file_under_the_collection(make, base, work):
     rig.wait(lambda: form.get("createBatch", "enabled") is True)
     click(form)
     rig.wait(lambda: rig.scans == 1)
-    manifest = saved(work / FOLDER)
+    manifest = saved(work)
     assert manifest["defaults"]["export_dir"] == str(base)
     assert manifest["collection"] == FOLDER
 
 
-def test_a_scanner_that_is_not_ready_only_creates(make, base, work):
+def test_a_scanner_that_is_not_ready_only_creates(make, base, tmp_path):
     rig = make(base, status=ScannerStatus.NOT_READY)
     form = describe(rig)
     rig.wait(lambda: form.get("createBatch", "enabled") is True)
@@ -296,19 +307,7 @@ def test_a_scanner_that_is_not_ready_only_creates(make, base, work):
     rig.wait(lambda: "nothing was scanned" in rig.bridge.bannerMessage)
     rig.settle()
     assert rig.scans == 0
-    assert rig.bridge._state.batch_dir == work / FOLDER
-
-
-def test_a_second_batch_of_one_collection_gets_its_own_work_folder(make, base, work):
-    (work / FOLDER).mkdir(parents=True)
-    (work / FOLDER / "batch.json").write_text("{}")  # an earlier batch, not finished yet
-    rig = make(base, status=ScannerStatus.NOT_READY)
-    form = describe(rig)
-    rig.wait(lambda: form.get("createBatch", "enabled") is True)
-    click(form)
-    rig.wait(lambda: rig.bridge.hasBatch)
-    assert rig.bridge._state.batch_dir == work / f"{FOLDER}-2"
-    assert saved(work / f"{FOLDER}-2")["name"] == FOLDER
+    assert rig.bridge._state.batch_dir == base / FOLDER / "working-scans"
 
 
 @pytest.mark.parametrize(
@@ -318,7 +317,7 @@ def test_a_second_batch_of_one_collection_gets_its_own_work_folder(make, base, w
         (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
     ],
 )
-def test_enter_never_creates_and_scans(make, base, work, key, modifiers):
+def test_enter_never_creates_and_scans(make, base, tmp_path, key, modifiers):
     rig = make(base)
     form = describe(rig)
     rig.wait(lambda: form.get("createBatch", "enabled") is True)
@@ -328,7 +327,7 @@ def test_enter_never_creates_and_scans(make, base, work, key, modifiers):
     QTest.qWait(30)
     rig.settle()
     assert rig.scans == 0 and not rig.bridge.hasBatch
-    assert not (work / FOLDER).exists()
+    assert not (base / FOLDER / "working-scans").exists()
 
 
 def test_more_options_shows_the_rest_of_the_form(make, base):
@@ -340,17 +339,6 @@ def test_more_options_shows_the_rest_of_the_form(make, base):
     assert form.get("newBatchBoxFolders", "visible") is True
     assert form.get("newBatchKeepRaw", "visible") is True
     assert form.get("newBatchKeepRaw", "checked") is False
-
-
-def test_more_options_shows_the_work_area_and_its_size(make, base, work):
-    (work / "older").mkdir(parents=True)
-    (work / "older" / "raw.bin").write_bytes(b"x" * 2048)
-    rig = make(base)
-    form = Form(rig)
-    form.set("newBatchMoreOptions", True, "checked")
-    rig.wait(lambda: "2.0 kB" in form.get("newBatchWorkFolder"))
-    text = form.get("newBatchWorkFolder")
-    assert str(work) in text and "removed when you finish the collection" in text
 
 
 def test_screenshots(make, base, tmp_path):
@@ -381,7 +369,7 @@ def test_screenshots(make, base, tmp_path):
 # --- review of #181 ---
 
 
-def test_hidden_fields_never_carry_an_earlier_batchs_values(make, base, work):
+def test_hidden_fields_never_carry_an_earlier_batchs_values(make, base):
     prefs = smoke.manual_export_prefs()
     prefs.set(LAST_ALBUM_KEY, "Old album")
     prefs.set(LAST_BOX_KEY, "7")
@@ -390,7 +378,7 @@ def test_hidden_fields_never_carry_an_earlier_batchs_values(make, base, work):
     rig.wait(lambda: form.get("createBatch", "enabled") is True)
     click(form)
     rig.wait(lambda: rig.bridge.hasBatch)
-    manifest = saved(work / FOLDER)
+    manifest = saved(base / FOLDER / "working-scans")
     assert manifest.get("album", "") == "" and manifest.get("box", 1) == 1
 
 
@@ -403,14 +391,14 @@ def test_a_missing_base_blocks_create_with_a_plain_message(make, tmp_path):
     assert form.get("createBatch", "enabled") is False
 
 
-def test_a_base_gone_after_the_check_is_refused_at_create(make, base, work, tmp_path):
+def test_a_base_gone_after_the_check_is_refused_at_create(make, base, tmp_path):
     rig = make(base)
     form = describe(rig)
     rig.wait(lambda: form.get("createBatch", "enabled") is True)
     base.rename(tmp_path / "unplugged")
     click(form)
     rig.wait(lambda: "is not there" in rig.bridge.bannerMessage)
-    assert not (work / FOLDER).exists() and rig.scans == 0
+    assert not (base / FOLDER / "working-scans").exists() and rig.scans == 0
 
 
 def test_spaces_around_the_name_find_the_existing_folder(make, base):
@@ -447,7 +435,7 @@ def test_the_saved_date_is_shown_beside_the_folder_name_and_follows(make, base):
     rig.wait(lambda: form.get("newBatchYear") == "1972")
 
 
-def test_a_date_the_owner_corrects_is_saved_and_no_longer_follows(make, base):
+def test_a_date_the_owner_corrects_is_saved_and_no_longer_follows(make, base, tmp_path):
     rig = make(base)
     form = describe(rig)
     rig.wait(lambda: form.get("newBatchYear") == "1974")
@@ -477,8 +465,9 @@ def test_a_suggestion_used_before_choosing_the_base_keeps_following(make, base):
     assert form.get("newBatchYear") == "1982"
 
 
-def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base, work):
+def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base):
     """N7: closing the section again does not drop what the owner typed there."""
+    work = base / FOLDER / "working-scans"
     rig = make(base)
     form = describe(rig)
     form.set("newBatchMoreOptions", True, "checked")
@@ -487,4 +476,4 @@ def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base, 
     rig.wait(lambda: form.get("createBatch", "enabled") is True)
     click(form)
     rig.wait(lambda: rig.bridge.hasBatch)
-    assert saved(work / FOLDER).get("album") == "Trips"
+    assert saved(work).get("album") == "Trips"

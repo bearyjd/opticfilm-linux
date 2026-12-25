@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 from opticfilm_linux.app import quick_batch
-from opticfilm_linux.app import work_area as work_places
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
 from opticfilm_linux.app.prefs import remember_writable
@@ -56,27 +55,21 @@ def _check_library(library: Path | None, directory: Path) -> None:
     """On the worker, at create: the drive may have gone or the folder become a link since the
     form looked."""
     if library is not None:
-        problem = quick_batch.place_problem(library, directory.parent, directory.name)
+        if directory != library / directory.parent.name / quick_batch.WORK_SUBFOLDER:
+            raise BatchError(f"{directory} is not a collection folder's working scans")
+        problem = quick_batch.place_problem(library, directory.parent.name)
         if problem:
             raise BatchError(problem)
 
 
-def _work_folder(directory: Path) -> Path:
-    """A free folder for ``directory`` in a work area that keeps its files across a restart."""
-    reason = work_places.place_problem(directory.parent)
-    if reason:
-        raise BatchError(reason)
-    return work_places.batch_folder(directory.parent, directory.name)
-
-
-def _target(directory: Path, library: Path | None, work_area: bool) -> Path:
+def _target(directory: Path, library: Path | None) -> Path:
     """Where the batch goes, after the checks that must be made again at create."""
     _check_library(library, directory)
-    return _work_folder(directory) if work_area else directory
+    return directory
 
 
 def _layout(collection: str, box: int, section: str, section_size: int, work_area: bool) -> dict:
-    """The filing fields of a new batch, and whether it lives in the work area."""
+    """The filing fields of a new batch, and whether it is cleaned by finishing."""
     return {
         "collection": collection,
         "box": box,
@@ -84,6 +77,14 @@ def _layout(collection: str, box: int, section: str, section_size: int, work_are
         "section_size": section_size,
         "work_area": work_area,
     }
+
+
+def _marked(store: BatchStore, library: Path | None) -> BatchStore:
+    """A quick-path batch's working-scans subfolder gets the photo managers' skip markers, before
+    any preview is written."""
+    if library is not None:
+        quick_batch.mark_working_folder(store.directory)
+    return store
 
 
 class LifecycleCommands:
@@ -112,10 +113,10 @@ class LifecycleCommands:
         description: str = "",
         base: BatchDefaults | None = None,
         library: Path | None = None,  # the quick path's base directory: see _check_library
-        work_area: bool = False,  # ``directory`` names a batch in the app's work area: see _target
+        work_area: bool = False,  # a quick-path batch, cleaned by Finish collection
     ) -> int:
         def job() -> None:
-            target = _target(directory, library, work_area)
+            target = _target(directory, library)
             when, text = _checked(date, description, directory, export_dir, auto_export)
             layout = _layout(collection, box, section, section_size, work_area)
             defaults = _form_defaults(
@@ -135,7 +136,7 @@ class LifecycleCommands:
                     target, name, album, when, defaults, description=text, **layout
                 )
             )
-            self._commit_layout(store)
+            self._commit_layout(_marked(store, library))
 
         return self._run_lifecycle(job, "Could not create the batch", created=True)
 

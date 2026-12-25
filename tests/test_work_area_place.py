@@ -1,4 +1,4 @@
-"""Where the app keeps working scans: its own folder on persistent disk, chosen by the app."""
+"""Which places may hold working scans: persistent disk, never memory, /tmp or a cache folder."""
 
 from pathlib import Path
 
@@ -18,18 +18,6 @@ MOUNTS = (
     "tmpfs /home/someone/ram tmpfs rw 0 0\n"
     "/dev/sdb1 /media/usb\\040stick vfat rw 0 0\n"
 )
-
-
-def test_the_work_area_is_in_the_users_data_folder():
-    assert work_area.work_root({}, HOME) == HOME / ".local/share/opticfilm-linux/work"
-    env = {"XDG_DATA_HOME": "/data/me"}
-    assert work_area.work_root(env, HOME) == Path("/data/me/opticfilm-linux/work")
-
-
-def test_a_relative_data_home_is_ignored_as_the_spec_says():
-    assert work_area.work_root({"XDG_DATA_HOME": "rel"}, HOME) == (
-        HOME / ".local/share/opticfilm-linux/work"
-    )
 
 
 @pytest.mark.parametrize("place", ["/tmp/x", "/var/tmp/x", "/home/someone/.cache/opticfilm"])
@@ -64,30 +52,6 @@ def test_the_cache_folder_from_the_environment_is_refused_too():
 
 def test_a_place_on_disk_is_fine():
     assert work_area.unsafe_reason(HOME / ".local/share/o/work", {}, HOME, MOUNTS) == ""
-
-
-def test_each_batch_gets_a_folder_of_its_own(tmp_path):
-    assert work_area.batch_folder(tmp_path, "jul-81-bergen") == tmp_path / "jul-81-bergen"
-    (tmp_path / "jul-81-bergen").mkdir()
-    (tmp_path / "jul-81-bergen-2").mkdir()
-    assert work_area.batch_folder(tmp_path, "jul-81-bergen") == tmp_path / "jul-81-bergen-3"
-
-
-def test_the_size_counts_files_and_never_follows_a_link(tmp_path):
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "f").write_bytes(b"12345")
-    outside = tmp_path.parent / f"{tmp_path.name}-outside"
-    outside.mkdir()
-    (outside / "big").write_bytes(b"x" * 1000)
-    (tmp_path / "link").symlink_to(outside, target_is_directory=True)
-    assert work_area.folder_size(tmp_path) == 5
-    assert work_area.folder_size(tmp_path / "missing") == 0
-
-
-def test_the_size_is_said_plainly():
-    assert work_area.size_text(0) == "empty"
-    assert work_area.size_text(5_300_000) == "5.3 MB"
-    assert work_area.size_text(12_400_000_000) == "12.4 GB"
 
 
 def test_a_link_to_a_cache_folder_is_judged_by_where_it_leads(tmp_path, monkeypatch):
