@@ -30,6 +30,10 @@ READY = (TrayStage.REVIEW, TrayStage.EXPORTED)
 INCOMPLETE = ("pending", "exported", "verified")
 MISSING_DESTINATION = "Choose an album folder before automatic export"
 WAITING_FOR_PREVIEWS = "Waiting for updated previews"
+# After an edit on a tray, automatic export of that tray starts again only once no edit has
+# been made on it for this long, so it is not restarted between the owner's turns. A new
+# settle delay for automatic re-export only; scans, Finish and manual export never wait.
+AUTO_EDIT_QUIET_S = 3.0
 
 
 class _Superseded(Exception):

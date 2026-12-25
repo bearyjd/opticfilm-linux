@@ -63,6 +63,7 @@ class ReviewCommands:
             with self._lock:
                 if number in self._auto_active:
                     raise BatchError("Wait for this tray’s automatic export to finish")
+            self._note_edit((number,))
             runner.set_tray_mode(number, mode)
 
         self._run_writer(job, f"Could not change mode of tray {number}")
@@ -140,6 +141,7 @@ class ReviewCommands:
 
     def set_status(self, number: int, position: int, status: SlideStatus) -> None:
         def job(runner: BatchRunner) -> None:
+            self._note_edit((number,))
             runner.set_slide_status(number, position, status)
             session = self._session
             if session is not None:
@@ -224,6 +226,7 @@ class ReviewCommands:
                 and (rotation, mirror) != (defaults.rotation, defaults.mirror)
             ):
                 raise BatchError("Batch orientation cannot change after releasing the first tray")
+            self._note_edit(t.number for t in manifest.trays)
             skipped = runner.set_batch_orientation(rotation, mirror)
             if skipped:
                 self._set(_banner=Banner(controller._skipped_text(skipped)))
@@ -253,6 +256,7 @@ class ReviewCommands:
         self, runner: BatchRunner, number: int, position: int, settings: SlideSettings
     ) -> None:
         key = (number, position)
+        self._note_edit((number,))
         with self._lock:
             self._updating = self._updating | {key}
         try:
@@ -624,10 +628,50 @@ class ReviewCommands:
             return
         self._schedule_auto(session, due)
 
+    def _init_auto_quiet(self, quiet_s: float, clock: Callable[[], float]) -> None:
+        self._auto_quiet_s = quiet_s
+        self._auto_clock = clock
+        self._auto_quiet_until: dict[int, float] = {}  # tray: when its export may start again
+        self._auto_quiet_due: set[int] = set()  # trays whose export waits for edits to pause
+
+    def _note_edit(self, numbers) -> None:
+        """An edit on these trays is about to be saved: the automatic re-export of those with
+        an export waits until no edit has been made on them for the quiet period. Each edit
+        starts the wait again. A tray never exported is not delayed."""
+        session = self._session
+        if session is None:
+            return
+        trays = session.store.snapshot().trays
+        exported = {t.number for t in trays if any(s.exports for s in t.slides)}
+        until = self._auto_clock() + self._auto_quiet_s
+        with self._lock:
+            for number in set(numbers) & exported:
+                self._auto_quiet_until[number] = until
+
+    def _hold_quiet(self, numbers) -> set[int]:
+        """Called with the lock held: of ``numbers``, those edited too recently to export now.
+        They are kept, and handed back to automatic work once their edits have paused."""
+        now = self._auto_clock()
+        quiet = {n for n in numbers if self._auto_quiet_until.get(n, now) > now}
+        self._auto_quiet_due.update(quiet)
+        return quiet
+
+    def _release_quiet_trays(self) -> None:
+        """On each tick: trays whose edits have paused go back to automatic work."""
+        with self._lock:
+            now = self._auto_clock()
+            ready = {n for n in self._auto_quiet_due if self._auto_quiet_until.get(n, now) <= now}
+            if not ready:
+                return
+            self._auto_quiet_due -= ready
+            self._auto_due.update(ready)
+        self._submit_auto_due()
+
     def _schedule_auto(self, session: _Session, due: set[int]) -> None:
         with self._lock:
             if self._session is not session or self._cancel_auto.is_set():
                 return
+            due = due - self._hold_quiet(due)
             self._auto_due.update(due & self._auto_active)
             due -= self._auto_active
             self._auto_active.update(due)
@@ -641,6 +685,10 @@ class ReviewCommands:
             started.set()
             if self._session is not session or self._cancel_auto.is_set():
                 return
+            if not release:
+                with self._lock:
+                    if self._hold_quiet((number,)):  # edited after this job was queued
+                        return
             pipeline = self._auto_pipeline(session.store)
             if release:
                 pipeline.confirm_free_held(number)
