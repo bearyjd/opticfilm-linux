@@ -5,6 +5,7 @@ import dataclasses
 import pytest
 
 from controller_helpers import make_controller, wait_until
+from opticfilm_linux.app.finish_text import finish_text
 from opticfilm_linux.batch import export, finish
 from opticfilm_linux.batch.cleanup_state import CleanupPolicyRefused
 from opticfilm_linux.batch.store import BatchStore
@@ -27,8 +28,15 @@ def opened(tmp_path, monkeypatch, sweep600_dir):
 
 
 def _check(c):
+    with c._lock:
+        before = c._finish_token
     c.request_finish_collection()
-    wait_until(c, lambda: c.state().finish is not None and not c.state().finish.checking)
+
+    def shown():  # this check's answer, never the earlier one still published
+        view = c.state().finish
+        return view is not None and view.token > before and not view.checking
+
+    wait_until(c, shown)
     return c.state().finish
 
 
@@ -398,3 +406,34 @@ def test_a_refused_check_is_never_a_go_even_when_the_reason_is_gone(opened, monk
     c.confirm_finish_collection(view.token)
     wait_until(c, lambda: c._long_jobs == 0 and not c._job_futures)
     assert _sweeps(directory) != [] and not c.state().finished
+
+
+def test_remaining_scans_name_slides_nobody_looked_at_and_still_finish(opened, monkeypatch):
+    """Review point 4: the "remaining" dialog names them by holder and slide as well, the go
+    compares those exact slides, and pressing it removes what is left."""
+    c, directory, _ = opened
+    real = export.cleanup_raw
+    monkeypatch.setattr(
+        export, "cleanup_raw", lambda *_a, **_k: (_ for _ in ()).throw(CleanupPolicyRefused("x"))
+    )
+    _check(c)
+    _go(c)
+    wait_until(c, lambda: c.state().finished and c.state().finish_left)
+    monkeypatch.setattr(export, "cleanup_raw", real)
+    store = c._session.store
+    tray = store.snapshot().trays[0]
+    store.update_tray(
+        1,
+        slides=tuple(
+            dataclasses.replace(s, owner_decided=False) if s.position == 1 else s
+            for s in tray.slides
+        ),
+    )
+    c.dismiss_finish_collection()
+    view = _check(c)
+    assert view.remaining and view.unlooked == ((1, 1),)
+    text = finish_text(c.state())
+    assert "nobody has looked at 1 of the slides the app accepted (tray 1: slide 1)" in text
+    _go(c)
+    wait_until(c, lambda: c.state().finish.freed is not None and not c.state().finish_left)
+    assert _sweeps(directory) == []
