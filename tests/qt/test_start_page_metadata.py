@@ -73,10 +73,12 @@ def test_the_fields_are_on_the_card_in_tab_order(page):
     assert not month.property("enabled")  # no year yet
     page.set("newBatchYear", "1978")
     assert month.property("enabled")
-    order = [description, year, month]
+    order = [year, month, description]
     assert all(isinstance(i, QQuickItem) for i in order)
-    assert description.nextItemInFocusChain(True) is year
+    # the date sits beside the name (#181 re-review), so it comes before the description
+    assert page.find("newBatchName").nextItemInFocusChain(True) is year
     assert year.nextItemInFocusChain(True) is month
+    assert page.find("newBatchDateClear").nextItemInFocusChain(True) is description
 
 
 @pytest.mark.parametrize(("year", "month", "stored"), [("1978", 0, "1978"), ("1978", 7, "1978-07")])
@@ -173,10 +175,10 @@ def test_a_refusal_after_create_keeps_what_was_typed(page, monkeypatch):
     assert page.find("newBatchMonth").property("currentIndex") == 7
 
 
-def test_tab_order_runs_name_description_year_month_clear(page):
-    chain = ["newBatchName", "newBatchDescription", "newBatchYear", "newBatchMonth"]
+def test_tab_order_runs_name_year_month_clear_description(page):
+    chain = ["newBatchName", "newBatchYear", "newBatchMonth", "newBatchDateClear"]
     page.set("newBatchYear", "1978")
-    items = [page.find(n) for n in chain] + [page.find("newBatchDateClear")]
+    items = [page.find(n) for n in chain] + [page.find("newBatchDescription")]
     for before, after in zip(items, items[1:], strict=False):
         assert before.nextItemInFocusChain(True) is after
 

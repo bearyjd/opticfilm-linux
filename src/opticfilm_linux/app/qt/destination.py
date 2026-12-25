@@ -32,11 +32,15 @@ class DestinationCheck(QObject):
         parent=None,
         probe: Callable[..., str] | None = None,
         pending: str = "Checking export folder…",
+        failed: str = "",
     ):
         """``probe`` turns the inputs of a request into the text ``problem`` then holds;
-        without one this checks the automatic export folder."""
+        without one this checks the automatic export folder. A probe that raises leaves ""
+        unless ``failed`` is given: then that text and the error, so a check that blocks stays
+        blocked."""
         super().__init__(parent)
         self._probe = probe
+        self._failed = failed
         self._pending = pending
         self._generation = 0
         self._problem = "" if probe else "Choose an export folder for automatic export."
@@ -73,7 +77,7 @@ class DestinationCheck(QObject):
         except Exception as exc:
             if self._probe:  # its answer is used as it stands: an error text must not be one
                 _LOG.exception("a start form check failed")
-                problem = ""
+                problem = f"{self._failed} ({exc or type(exc).__name__})" if self._failed else ""
             else:
                 problem = f"Could not check export folder: {exc}"
         try:

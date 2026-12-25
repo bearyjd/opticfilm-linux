@@ -14,7 +14,7 @@ from opticfilm_linux.app.prefs import (
 )
 from opticfilm_linux.app.qt import form_checks
 from opticfilm_linux.app.qt.destination import DestinationCheck
-from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
+from opticfilm_linux.app.qt.quick_bridge import QuickBridge
 from opticfilm_linux.batch.batch_name import guess_batch_name
 from opticfilm_linux.batch.guess import guess_batch
 from opticfilm_linux.batch.metadata import EstimatedDate
@@ -27,7 +27,7 @@ def _form_slots(rotations: list[int] | None, mirrors: list[bool] | None):
     return slot_orientations(turned, [i for i, m in enumerate(mirrors or (), start=1) if m])
 
 
-class StartBridge(SwitchBridge):
+class StartBridge(QuickBridge):
     """Mixin base of Bridge: needs its _controller, _demo_dpi, _destination, _pending and _prefs."""
 
     prefillParentChanged = Signal()  # noqa: N815
@@ -40,7 +40,7 @@ class StartBridge(SwitchBridge):
         str, lambda self: self._name_check.problem, notify=nameTakenProblemChanged
     )
     exportFolderNote = Property(  # noqa: N815
-        str, lambda self: self._folder_check.problem, notify=exportFolderNoteChanged
+        str, lambda self: self._export_note_check.problem, notify=exportFolderNoteChanged
     )
 
     def _start_form_checks(self) -> None:
@@ -48,14 +48,16 @@ class StartBridge(SwitchBridge):
         self._parent_check.changed.connect(self.prefillParentChanged)
         self._name_check = DestinationCheck(self, probe=form_checks.name_taken, pending="")
         self._name_check.changed.connect(self.nameTakenProblemChanged)
+        self._start_quick_checks()
         note = form_checks.export_folder_note
-        self._folder_check = DestinationCheck(self, probe=note, pending="")
-        self._folder_check.changed.connect(self.exportFolderNoteChanged)
+        self._export_note_check = DestinationCheck(self, probe=note, pending="")
+        self._export_note_check.changed.connect(self.exportFolderNoteChanged)
 
     def _close_form_checks(self) -> None:
         self._parent_check.close()
         self._name_check.close()
-        self._folder_check.close()
+        self._close_quick_checks()
+        self._export_note_check.close()
 
     @Slot()
     def requestParentPrefill(self) -> None:  # noqa: N802
@@ -74,7 +76,7 @@ class StartBridge(SwitchBridge):
         """Ask whether the export folder already holds another batch's pictures; the answer
         arrives in ``exportFolderNote``."""
         recent = tuple(r.path for r in recent_batches(self._prefs))
-        self._folder_check.request(QUrl(folder_url).toLocalFile(), recent)
+        self._export_note_check.request(QUrl(folder_url).toLocalFile(), recent)
 
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802
@@ -213,6 +215,28 @@ class StartBridge(SwitchBridge):
         bool,
         str,
     )
+    @Slot(
+        str,
+        str,
+        str,
+        str,
+        int,
+        int,
+        bool,
+        "QVariantList",
+        "QVariantList",
+        str,
+        str,
+        str,
+        str,
+        int,
+        str,
+        int,
+        bool,
+        bool,
+        str,
+        str,
+    )
     def newBatch(  # noqa: N802
         self,
         parent_url: str,
@@ -234,11 +258,12 @@ class StartBridge(SwitchBridge):
         auto_export: bool = False,
         keep_raw: bool = False,
         description: str = "",
+        folder_name: str = "",
     ) -> None:
-        """``slot_rotations`` and ``slot_mirrors`` are per holder slot, slot 1 first."""
+        """Slot lists are per holder slot, slot 1 first; ``folder_name`` overrides ``name``'s."""
         if self._create_running():
             return
-        folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), name)
+        folder = batch_subfolder(Path(QUrl(parent_url).toLocalFile()), folder_name or name)
         ticket = self._controller.new_batch(
             folder,
             name.strip() or folder.name,
@@ -253,12 +278,11 @@ class StartBridge(SwitchBridge):
             jpeg_size=jpeg_size,  # type: ignore[arg-type]
             auto_export=auto_export,
             keep_raw=keep_raw,
-            collection=collection,
-            box=box,
-            section=section,
+            **{"collection": collection, "box": box, "section": section},
             section_size=section_size,
             description=description,
             base=self._switch_base(),
+            library=self._remembered()[0] if folder_name else None,
         )
         self._create_started(ticket)
 
