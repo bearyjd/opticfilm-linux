@@ -17,6 +17,7 @@ from opticfilm_linux.batch.meta_sync import out_of_date_keys
 from opticfilm_linux.batch.metadata import resolve
 from opticfilm_linux.batch.model import (
     NO_DELIVERY,
+    BatchDefaults,
     BatchManifest,
     SlideKey,
     SlideRecord,
@@ -229,6 +230,27 @@ class LayoutCommit:
 
 
 @dataclass(frozen=True)
+class SwitchCarry:
+    """The batch Switch collection just closed: what the new-batch form starts from."""
+
+    path: Path
+    readonly: bool
+    scan_ready: bool  # the scanner was ready with a loaded holder as it closed
+    defaults: BatchDefaults
+    section_size: int
+
+
+@dataclass(frozen=True)
+class Created:
+    """The batch a create job attached: ``ticket`` is its lifecycle ticket, ``batch_session`` the
+    attach it made and ``attached_at`` the controller clock then."""
+
+    ticket: int
+    batch_session: int
+    attached_at: float
+
+
+@dataclass(frozen=True)
 class AppState:
     batch_name: str | None
     readonly: bool
@@ -250,6 +272,7 @@ class AppState:
     can_eject: bool = False
     can_load_next: bool = False
     next_strip_enabled: bool = True  # non-interactive load is enabled unless switched off
+    scanner_cold: bool = False  # the last status answer showed a scanner just switched on
     holder_busy: bool = False  # an eject or load is queued or running
     can_confirm_scanner: bool = False  # a command was cut off; the owner may confirm a reset
     export_dir: str = ""
@@ -287,6 +310,10 @@ class AppState:
     attached: tuple[Attach, ...] = ()  # the latest attaches, oldest first; kept after a close
     locked_dir: Path | None = None  # an open or create was refused: this folder is held elsewhere
     layout_commit: LayoutCommit | None = None  # kept after a close
+    follow_revision: int = 0  # grows when the view moves by itself to a ready tray
+    switch_carry: SwitchCarry | None = None  # only while no batch is open after a switch
+    lifecycle_finished: int = 0  # batch changes finished, successful or not; see tickets
+    created: Created | None = None  # the latest create that attached; kept after a close
 
 
 EMPTY_STATE = AppState(

@@ -12,6 +12,13 @@ from opticfilm_linux.scanner.base import ScannerStatus
 from opticfilm_linux.scanner.driver import ScannerInUse
 from opticfilm_linux.scanner.interrupted import ScannerInterrupted, ScannerRefused
 
+# A cold scanner that was only ejected, or whose First load failed (also after an app restart),
+# reads as set up too: the way back to a load is a power cycle.
+WARM = (
+    "The scanner is already set up, so Load next holder (L) is enough. First load is for a "
+    "scanner that was just switched on. If no holder has loaded since it was switched on, "
+    "power-cycle it, then use First load."
+)
 CANCELLED = "First load stopped. The scanner needs a power cycle before the next load."
 
 
@@ -59,6 +66,8 @@ class FirstLoadCommands:
                 )
             if refusal is None and status is not ScannerStatus.NOT_READY:
                 refusal = "First load is available when the scanner is not loaded."
+            if refusal is None and self._first_load_needless():
+                refusal = WARM
             if refusal:
                 self._banner = Banner(refusal)
                 return
@@ -126,6 +135,11 @@ class FirstLoadCommands:
         if event.banner is not None:
             self._banner = event.banner
 
+    def _first_load_needless(self) -> bool:
+        """A set-up scanner and the quick load switched on: Load next holder is enough. On a
+        scanner whose warmth is unknown, or with the quick load off, First load stays offered."""
+        return self._next_strip and self._scanner_cold() is False
+
     def _with_first_load(self, state):
         """Add first-load fields to a snapshot while the controller lock is held."""
         session = self._session
@@ -136,10 +150,13 @@ class FirstLoadCommands:
             and supported
             and not (state.readonly or state.scan_pending or state.holder_busy)
             and state.scanner is ScannerStatus.NOT_READY
+            and not self._first_load_needless()
         )
         return replace(
             state,
             can_first_load=can_load,
+            can_load_next=state.can_load_next and self._scanner_cold() is not True,
+            scanner_cold=self._scanner_cold() is True,
             load_phase=self._load_phase,
             load_exit_code=self._load_exit_code,
         )

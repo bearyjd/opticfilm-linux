@@ -20,6 +20,7 @@ from typing import Literal
 
 from opticfilm_linux.app.holder import (
     ANOTHER_PROGRAM,
+    COLD,
     NEXT_STRIP_OFF,
     REFUSED,
     SCANNER_INTERRUPTED,
@@ -134,6 +135,8 @@ class LoadAndScanCommands:
             return NO_SCANNER
         if status is ScannerStatus.INTERRUPTED:
             return SCANNER_INTERRUPTED
+        if session.poller.peek_cold() is True:
+            return COLD  # its quick load cannot set up a scanner just switched on
         self._track_release()
         if self._holder_latch is not HolderLatch.RELEASED:
             return NOT_RELEASED

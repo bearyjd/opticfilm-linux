@@ -51,6 +51,16 @@ AUTO_CUT_OFF = (
 NO_HOLDER_CONTROL = "this scanner cannot move the holder"
 STATUS_REFUSED = "Nothing moved. {}"
 DRIVER_ERROR = "the scanner driver ended the scan with an error. Check the slides"
+COLD = (
+    "The scanner was just switched on, so this holder needs First load. Load next holder works "
+    "after First load has set the scanner up."
+)
+# An eject homes a cold scanner, so it then reads as set up and First load is refused; whether the
+# quick load works after that is not known (hardware session list).
+EJECTED_COLD = (
+    "The holder came out before First load. Power-cycle the scanner (off until the lights go "
+    "out, then on), then use First load: Load next holder is not known to work after this."
+)
 NEXT_STRIP_OFF = (
     "Load next holder is switched off by OPTICFILM_NEXT_STRIP. "
     'Follow "How to load the scanner" instead.'
@@ -64,12 +74,27 @@ class HolderCommands:
     def next_strip_enabled(self) -> bool:
         return self._next_strip
 
+    def _scanner_cold(self) -> bool | None:
+        """The last status answer's word on a just-switched-on scanner; None: it did not say."""
+        session = self._session
+        poller = session.poller if session is not None else None
+        return poller.peek_cold() if poller is not None else None
+
     def eject_holder(self) -> None:
-        self._move_holder("eject", lambda holder: holder.eject(), "Could not eject the holder")
+        move = self._cold_eject if self._scanner_cold() is True else lambda h: h.eject()
+        self._move_holder("eject", move, "Could not eject the holder")
+
+    def _cold_eject(self, holder: HolderControl) -> None:
+        """An eject before First load: say how to get back to a load (a failure says its own)."""
+        holder.eject()
+        self._set(_banner=Banner(EJECTED_COLD))
 
     def load_next_holder(self) -> None:
         if not self._next_strip:
             self._set(_banner=Banner(NEXT_STRIP_OFF))
+            return
+        if self._scanner_cold() is True:
+            self._set(_banner=Banner(COLD))
             return
         self._move_holder(
             "load", lambda holder: holder.load_next_strip(), "Could not load the next holder"

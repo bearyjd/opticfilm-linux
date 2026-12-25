@@ -8,6 +8,9 @@ RowLayout {
     id: row
 
     required property int position
+    // What the row starts with; the owner's changes replace it
+    property int initialRotation: 0
+    property bool initialMirror: false
     readonly property int rotation: parseInt(rotationBox.currentText)
     readonly property bool mirrored: mirrorBox.checked
 
@@ -20,11 +23,13 @@ RowLayout {
         objectName: "slotRotation" + row.position
         model: bridge.rotationChoices
         displayText: qsTr("%1° more").arg(currentText)
+        Component.onCompleted: currentIndex = Math.max(0, bridge.rotationChoices.indexOf(row.initialRotation))
     }
     QQC2.CheckBox {
         id: mirrorBox
 
         objectName: "slotMirror" + row.position
         text: qsTr("Mirror")
+        Component.onCompleted: checked = row.initialMirror
     }
 }
