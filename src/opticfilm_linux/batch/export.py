@@ -351,19 +351,23 @@ def _record_export(
         defaults,
     )
     published: list[Path] = []
+    marking = False
     try:
         outcome = mark(dry_run=True)
         if outcome == "marked":
             receipt = publish()
             published.append(Path(receipt.export_path))
+            marking = True  # from here a failure may come after the receipt reached the disk
             outcome = mark(record=receipt)
+            marking = False
         if outcome != "marked":
             for final in published:  # went stale after numbering: no unrecorded file stays
-                discard_export(final, spec)
+                discard_export(final, spec, published=True)
             published.clear()
     except BaseException:
-        for final in published:  # numbered, but the receipt was never saved
-            discard_export(final, spec)
+        if not marking:  # numbered, and the receipt surely never saved
+            for final in published:
+                discard_export(final, spec, published=True)
         raise
     finally:
         discard_export(path, spec)

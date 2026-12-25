@@ -1,12 +1,16 @@
 """An edit made while automatic export runs is waited out, never reported as a failure."""
 
 import dataclasses
+import errno
+import hashlib
 import os
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from opticfilm_linux import output
 from opticfilm_linux.app import auto as automatic
 from opticfilm_linux.batch import export as exports
 from opticfilm_linux.batch.model import SlideSettings, SlideStatus
@@ -261,3 +265,101 @@ def test_an_edited_slide_awaiting_its_preview_at_verify_goes_pending_not_held(st
     auto.run(1)
     tray = auto._tray(1)
     assert tray.auto == "pending" and not tray.auto_failed, tray.auto_error
+
+
+# --- review of the fix ---
+
+
+def test_a_drive_without_hard_links_still_gets_its_exports(store, monkeypatch):
+    """FAT and exFAT USB drives refuse hard links: the numbered file is claimed and copied."""
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(output.os, "link", refuse)
+    _rotating_render(monkeypatch)
+    accepted = (dataclasses.replace(s, status=SlideStatus.ACCEPTED) for s in _slides(store))
+    store.update_tray(1, slides=tuple(accepted))
+    exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1), (1, 2)}))
+    tray = store.snapshot().trays[0]
+    assert tray.slides[0].exported and tray.slides[1].exported
+    assert set(_entries(store)) == _receipted(store, 1)  # no staged file left behind
+    for slide in tray.slides[:2]:  # the copies are the very bytes the receipts describe
+        assert (
+            hashlib.sha256(Path(slide.export_path).read_bytes()).hexdigest() == slide.export_sha256
+        )
+
+
+def test_a_drive_without_hard_links_never_overwrites_a_taken_name(store, monkeypatch, tmp_path):
+    monkeypatch.setattr(output.os, "link", _no_links)
+    staged_dir = tmp_path / "album"
+    staged_dir.mkdir()
+    (staged_dir / "0001.jpg").write_bytes(b"someone else's file")
+    staged = staged_dir / f"{output.STAGED_PREFIX}abcdef.jpg"
+    staged.write_bytes(b"our render")
+    spec = output.OutputSpec(staged_dir, "jpeg", require_directory_sync=False)
+    published = output.publish_staged(staged, spec)
+    assert published.name == "0002.jpg" and published.read_bytes() == b"our render"
+    assert (staged_dir / "0001.jpg").read_bytes() == b"someone else's file"
+    assert not staged.exists()
+
+
+def _no_links(*_args, **_kwargs):
+    raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+
+
+def test_a_receipt_that_may_be_on_disk_keeps_its_file(store, monkeypatch):
+    """Marking raised after numbering: the receipt may already be saved, so the file stays."""
+    real = exports._mark_exported
+
+    def mark(*args, **kwargs):
+        if kwargs.get("record") is not None:
+            real(*args, **kwargs)
+            raise OSError(errno.EIO, "the folder could not be synced")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(exports, "_mark_exported", mark)
+    _rotating_render(monkeypatch)
+    accepted = (dataclasses.replace(s, status=SlideStatus.ACCEPTED) for s in _slides(store))
+    store.update_tray(1, slides=tuple(accepted))
+    try:
+        exports.export_batch(store, _album(store), "jpeg", keys=frozenset({(1, 1)}))
+    except Exception:  # noqa: BLE001 - the failure is what is under test
+        pass
+    named = [n for n in _entries(store) if not n.startswith(".")]
+    assert len(named) == 1  # an extra file is better than a receipt with no file
+
+
+def test_staged_files_left_by_a_crash_are_cleared_by_the_next_export(store, monkeypatch):
+    album = _album(store)
+    album.mkdir(parents=True, exist_ok=True)
+    old = album / f"{output.STAGED_PREFIX}0123456789abcdef.jpg"
+    old.write_bytes(b"left by a crash")
+    os.utime(old, (1, 1))
+    fresh = album / f"{output.STAGED_PREFIX}fedcba9876543210.jpg"
+    fresh.write_bytes(b"another export, still writing")
+    _rotating_render(monkeypatch)
+    accepted = (dataclasses.replace(s, status=SlideStatus.ACCEPTED) for s in _slides(store))
+    store.update_tray(1, slides=tuple(accepted))
+    exports.export_batch(store, album, "jpeg", keys=frozenset({(1, 1)}))
+    assert not old.exists() and fresh.exists()
+
+
+def test_discarding_refuses_a_file_it_did_not_make(tmp_path):
+    (tmp_path / "0001.jpg").write_bytes(b"an export")
+    spec = output.OutputSpec(tmp_path, "jpeg", require_directory_sync=False)
+    with pytest.raises(ValueError):
+        output.discard_export(tmp_path / "0001.jpg", spec)
+    assert (tmp_path / "0001.jpg").exists()
+
+
+def test_a_tray_waiting_for_edits_says_why(store):
+    auto = pipeline(store)
+    auto.arm(1)
+    auto.run(1)
+    first, *rest = _slides(store)
+    edited = dataclasses.replace(first, exported=False, preview_stale=True)
+    store.update_tray(1, auto="exported", auto_error="", slides=(edited, *rest))
+    auto.run(1)
+    tray = auto._tray(1)
+    assert tray.auto == "pending" and tray.auto_error == automatic.WAITING_FOR_PREVIEWS

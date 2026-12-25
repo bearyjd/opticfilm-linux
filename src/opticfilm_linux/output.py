@@ -2,9 +2,13 @@
 
 import errno
 import hashlib
+import logging
 import os
 import re
 import secrets
+import shutil
+import stat
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -18,6 +22,8 @@ import tifffile
 from PIL import Image, ImageCms
 
 from opticfilm_linux.provenance import XMP_HEADER, JpegMetadata
+
+log = logging.getLogger(__name__)
 
 Format = Literal["tiff16", "png8", "jpeg"]
 JpegSize = Literal["full", "3600"]
@@ -336,6 +342,9 @@ def _write_claimed_slide(
 T = TypeVar("T")
 CLAIM_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 STAGED_PREFIX = ".opticfilm-staged-"
+STAGED_MAX_AGE_S = 60.0  # older staged files were left by a crash; newer ones may be in use
+# How a file system says it has no hard links (FAT, exFAT, some network and FUSE mounts)
+_NO_HARD_LINKS = frozenset({errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EMLINK})
 
 
 def _extension(spec: OutputSpec, rgb: np.ndarray) -> str:
@@ -366,7 +375,25 @@ def _claim_numbered(
             sequence += spec.sequence_stride
 
 
+def _sweep_staged(parent: int) -> None:
+    """Remove staged files a crash left in this folder: exactly our prefix, regular files,
+    older than a minute. Never fails an export."""
+    now = time.time()
+    try:
+        names = [n for n in os.listdir(parent) if n.startswith(STAGED_PREFIX)]
+    except OSError:
+        return
+    for name in names:
+        try:
+            status = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if stat.S_ISREG(status.st_mode) and now - status.st_mtime > STAGED_MAX_AGE_S:
+                os.unlink(name, dir_fd=parent)
+        except OSError as exc:
+            log.warning("could not remove the stale staged export %s: %s", name, exc)
+
+
 def _claim_staged(parent: int, extension: str) -> tuple[str, int]:
+    _sweep_staged(parent)
     while True:
         name = f"{STAGED_PREFIX}{secrets.token_hex(8)}.{extension}"
         try:
@@ -422,11 +449,9 @@ def publish_staged(staged: Path, spec: OutputSpec) -> Path:
         raise ValueError(f"{staged.name} is not a staged export")
     extension = staged.suffix.removeprefix(".")
     with _staged_parent(staged, spec) as parent:
-
-        def link(name: str) -> None:
-            os.link(staged.name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-
-        name, _ = _claim_numbered(parent, spec, extension, link)
+        name, _ = _claim_numbered(
+            parent, spec, extension, lambda n: _link_or_copy(staged.name, n, parent)
+        )
         try:
             os.unlink(staged.name, dir_fd=parent)
             _sync_directories(
@@ -443,8 +468,39 @@ def publish_staged(staged: Path, spec: OutputSpec) -> Path:
         return spec.directory / name
 
 
-def discard_export(path: Path, spec: OutputSpec) -> None:
-    """Remove a staged or unrecorded export; a file already gone is fine."""
+def _link_or_copy(staged: str, name: str, parent: int) -> None:
+    """Give ``staged`` the free name ``name``; raises FileExistsError when it is taken.
+
+    A hard link where the file system has them; elsewhere (FAT, exFAT) the name is claimed
+    exclusively and the bytes copied and synced. Either way nothing is ever overwritten."""
+    try:
+        os.link(staged, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+        return
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno not in _NO_HARD_LINKS:
+            raise
+    target = os.open(name, CLAIM_FLAGS, 0o666, dir_fd=parent)  # FileExistsError when taken
+    try:
+        source = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        with os.fdopen(source, "rb") as reader, os.fdopen(target, "wb") as writer:
+            target = -1  # closed with the writer from here on
+            shutil.copyfileobj(reader, writer, 1024 * 1024)
+            writer.flush()
+            os.fsync(writer.fileno())
+    except BaseException:
+        if target >= 0:
+            os.close(target)
+        os.unlink(name, dir_fd=parent)  # the name this call just claimed, never another
+        raise
+
+
+def discard_export(path: Path, spec: OutputSpec, *, published: bool = False) -> None:
+    """Remove a staged export, or (``published``) the numbered one this export just made and
+    could not record; a file already gone is fine. Any other file is refused."""
+    if not (published or path.name.startswith(STAGED_PREFIX)):
+        raise ValueError(f"{path.name} is not a staged export")
     with _staged_parent(path, spec) as parent:
         try:
             os.unlink(path.name, dir_fd=parent)

@@ -29,6 +29,7 @@ from opticfilm_linux.batch.store import BatchError, BatchStore
 READY = (TrayStage.REVIEW, TrayStage.EXPORTED)
 INCOMPLETE = ("pending", "exported", "verified")
 MISSING_DESTINATION = "Choose an album folder before automatic export"
+WAITING_FOR_PREVIEWS = "Waiting for updated previews"
 
 
 class _Superseded(Exception):
@@ -276,7 +277,13 @@ class AutoPipeline:
 
     def _wait_for_edits(self, number: int, *, expected: str) -> None:
         """Slides edited meanwhile: export again once their previews are current."""
-        self._update(number, expected=expected, auto="pending", auto_error="", auto_failed=())
+        self._update(
+            number,
+            expected=expected,
+            auto="pending",
+            auto_error=WAITING_FOR_PREVIEWS,
+            auto_failed=(),
+        )
 
     def _failed(self, number: int, exc: Exception, *, before, expected=None) -> None:
         expected = self._tray(number).auto if expected is None else expected
@@ -420,7 +427,7 @@ class AutoPipeline:
                     number,
                     expected=expected,
                     auto="held",
-                    auto_error="Waiting for updated previews",
+                    auto_error=WAITING_FOR_PREVIEWS,
                 )
                 return
             verify_tray_export(self.store, number)
