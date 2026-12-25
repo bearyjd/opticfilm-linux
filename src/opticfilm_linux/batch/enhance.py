@@ -282,7 +282,7 @@ def enhance_tray(
         if on_progress is not None:
             on_progress(position, len(slides))
     _drop_stray_masters(store, number, set(slides))
-    store.update_tray_if(number, current, stage=TrayStage.REVIEW)
+    store.update_tray_if(number, current, stage=TrayStage.REVIEW, before_rescan=None)
 
 
 def require_scanned(

@@ -22,6 +22,7 @@ from opticfilm_linux.batch.export import (
 from opticfilm_linux.batch.export_contract import _render_defaults
 from opticfilm_linux.batch.metadata import without_meta
 from opticfilm_linux.batch.model import NO_DELIVERY, SlideStatus, TrayStage, advisory_only
+from opticfilm_linux.batch.rescan import needs_approval
 from opticfilm_linux.batch.review import accept_tray
 from opticfilm_linux.batch.store import BatchError, BatchStore
 
@@ -147,6 +148,7 @@ class AutoPipeline:
         manifest = self.store.snapshot()
         return (
             tray.auto == "held"
+            and not needs_approval(tray)  # the owner decides: never picked up again by itself
             and manifest.first_tray_released
             and manifest.released_render == _release_defaults(manifest.defaults)
             and manifest.defaults.auto_export
@@ -447,7 +449,12 @@ class AutoPipeline:
         if cleanup_pending(self.store, tray):
             return
         if not tray.raw_removed:
-            cleanup_raw(self.store, number, release_first=release)
+            cleanup_raw(
+                self.store,
+                number,
+                release_first=release,
+                approved_sweep=tray.sweep_version if release else 0,
+            )
         self._cleanup_finished(number, expected="verified")
 
     def _cleanup_finished(self, number: int, *, expected: str) -> None:
@@ -461,6 +468,11 @@ class AutoPipeline:
             return "Waiting for owner review of flagged slides"
         if manifest.defaults.keep_raw:
             return "Raw scans kept by batch settings"
+        if needs_approval(tray):
+            return (
+                "Scanned again: raw scans kept until you check the new pictures and approve them. "
+                "Once the first tray is approved, use Free disk space"
+            )
         return "Waiting for first-tray raw removal approval"
 
     def _cleanup_permitted(self, manifest, tray, release: bool) -> bool:
@@ -471,7 +483,8 @@ class AutoPipeline:
             and (
                 release
                 or (
-                    manifest.first_tray_released
+                    not needs_approval(tray)
+                    and manifest.first_tray_released
                     and manifest.released_render == _release_defaults(manifest.defaults)
                 )
             )
@@ -513,9 +526,13 @@ class AutoPipeline:
         if tray.auto != "held" or tray.raw_removed or tray.stage not in READY:
             return f"tray {number} is not held"
         candidate = self._release_candidate(manifest)
-        if candidate is None:
+        released = manifest.first_tray_released and (
+            manifest.released_render == _release_defaults(manifest.defaults)
+        )
+        rescan = released and needs_approval(tray)  # any re-scanned tray waits for its own word
+        if candidate is None and not rescan:
             return "no tray is waiting to be released"
-        if number != candidate:
+        if number != candidate and not rescan:
             return f"tray {number} is not the tray to release (tray {candidate} is)"
         if manifest.defaults.keep_raw:
             return "keep_raw is set, so raw scans are never freed"

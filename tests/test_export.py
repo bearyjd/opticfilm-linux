@@ -139,7 +139,10 @@ def test_cleanup_removes_all_sweep_versions(store, tmp_path):
     shutil.copytree(store.sweep_dir(1, 1), store.sweep_dir(1, 2))
     store.update_tray(1, sweep_version=2)
     _export_everything(store, tmp_path)
-    cleanup_raw(store, 1)
+    with pytest.raises(CleanupRefused, match="scanned again"):
+        cleanup_raw(store, 1)
+    assert store.sweep_dir(1, 1).is_dir() and store.sweep_dir(1, 2).is_dir()
+    cleanup_raw(store, 1, approved_sweep=2)
     assert not store.sweep_dir(1, 1).exists() and not store.sweep_dir(1, 2).exists()
 
 
