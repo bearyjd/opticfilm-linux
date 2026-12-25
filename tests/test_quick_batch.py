@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from opticfilm_linux.app import quick_batch
+from opticfilm_linux.app import places, quick_batch
 from opticfilm_linux.app.prefs import MemoryPrefs
 from opticfilm_linux.app.quick_batch import (
     collection_folder_note,
@@ -20,13 +20,11 @@ from opticfilm_linux.app.quick_batch import (
     remembered_places,
 )
 
-CLEARED = quick_batch.CLEARED_AT_RESTART
-
 
 @pytest.fixture(autouse=True)
 def _pytest_folders_count_as_kept(monkeypatch):
-    """pytest's folders are under /tmp, which the real check refuses for working scans."""
-    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", ())
+    """pytest's folders may be on tmpfs, which the real check refuses for working scans."""
+    monkeypatch.setattr(places, "mounts", lambda: "")
 
 
 def _library(tmp_path):
@@ -260,11 +258,22 @@ def test_working_scans_reached_through_a_link_into_the_library_are_refused(tmp_p
     assert place_problem(base, tmp_path / "scans", "rome") == quick_batch.INSIDE_LIBRARY
 
 
-def test_working_scans_on_a_place_cleared_at_restart_are_refused(tmp_path, monkeypatch):
+def test_working_scans_on_a_memory_file_system_are_refused(tmp_path, monkeypatch):
     base = _library(tmp_path)
-    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", (str(tmp_path / "run"),))
-    problem = place_problem(base, tmp_path / "run" / "media" / "me" / "USB-working-scans", "x")
-    assert "cleared at restart" in problem and "Working scans in" in problem
+    (tmp_path / "mem").mkdir()
+    monkeypatch.setattr(places, "mounts", lambda: f"tmpfs {tmp_path / 'mem'} tmpfs rw 0 0")
+    problem = place_problem(base, tmp_path / "mem" / "working-scans", "x")
+    assert "lost at restart" in problem and "Working scans in" in problem
+
+
+def test_a_drive_under_run_media_works_as_base_and_for_working_scans(tmp_path, monkeypatch):
+    """/run is tmpfs, but a drive mounted under /run/media/<user>/ is a real drive."""
+    run, drive = tmp_path / "run", tmp_path / "run" / "media" / "me" / "USB"
+    (drive / "slides").mkdir(parents=True)
+    table = f"tmpfs {run} tmpfs rw 0 0\n/dev/sdb1 {drive} vfat rw 0 0"
+    monkeypatch.setattr(places, "mounts", lambda: table)
+    assert place_problem(drive / "slides", None, "rome") == ""  # the default working place
+    assert place_problem(drive / "slides", drive / "scans", "rome") == ""
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")

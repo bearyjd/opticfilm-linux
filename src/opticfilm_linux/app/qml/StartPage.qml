@@ -60,8 +60,10 @@ Kirigami.ScrollablePage {
     // the description, a field the owner typed in is kept
     property string autoDescription: ""
     property string autoDate: ""
+    // Use suggestion fills them too: from then on they follow the text, also on the full form
+    property bool followsSuggestion: false
     function followGuess() {
-        if (!quick || !formReady)
+        if (!formReady || !(quick || followsSuggestion))
             return;
         if (descriptionField.text === autoDescription) {
             autoDescription = guess.description;
@@ -107,11 +109,17 @@ Kirigami.ScrollablePage {
         pendingDate = value;
     }
     // Fills only the fields the owner left empty; typed values stay as they are
+    // and what it fills counts as the app's: it keeps following the text (N6)
     function applyGuess() {
-        if (descriptionField.text === "")
-            descriptionField.text = guess.description;
-        if (pendingDate !== "" && dateField.dateText === "")
-            dateField.setDate(pendingDate);
+        if (descriptionField.text === "" || descriptionField.text === autoDescription) {
+            autoDescription = guess.description;
+            descriptionField.text = autoDescription;
+        }
+        if (pendingDate !== "" && (dateField.dateText === "" || dateField.dateText === autoDate)) {
+            autoDate = pendingDate;
+            dateField.setDate(autoDate);
+        }
+        followsSuggestion = true;
         fillName();
     }
     // The Name this page last filled in itself; a Name that still equals it is a guess, not typed
@@ -140,12 +148,17 @@ Kirigami.ScrollablePage {
         followGuess();
         knowField.forceActiveFocus();
     }
+    // The album the page filled in from the last batch: hidden, it is not sent; typed, it is (N7)
+    property string prefilledAlbum: ""
+    readonly property string albumToSend: showAll || albumField.text !== prefilledAlbum ? albumField.text : ""
     // Starts from the previous batch's filing fields, only where a field is still at its default
     function prefillFromLastBatch() {
         if (collectionField.text === "")
             collectionField.text = bridge.lastCollection;
-        if (albumField.text === "")
+        if (albumField.text === "") {
             albumField.text = bridge.lastAlbum;
+            prefilledAlbum = bridge.lastAlbum;
+        }
         if (sectionField.text === "a" && bridge.lastSection !== "")
             sectionField.text = bridge.lastSection;
         if (sectionSizeField.value === 140 && bridge.lastSectionSize > 0)
@@ -296,75 +309,10 @@ Kirigami.ScrollablePage {
                         }
                     }
                 }
-                ColumnLayout {
-                    objectName: "newBatchGuess"
-                    visible: !page.quick && page.guess.description !== ""
-                    spacing: Theme.spacingSmall
-                    Layout.maximumWidth: Theme.gu * 28
-                    QQC2.Label {
-                        objectName: "newBatchGuessText"
-                        Layout.fillWidth: true
-                        font.pixelSize: Theme.fontBody
-                        color: Theme.text
-                        wrapMode: Text.WordWrap
-                        text: page.pendingDate === "" ? qsTr("Suggestion: use what you typed as the description. No date yet.") : qsTr("Suggestion: use what you typed as the description, date %1.").arg(page.choiceLabel(page.pendingDate))
-                    }
-                    Flow {
-                        objectName: "newBatchGuessChips"
-                        visible: page.guessChoices.length > 1
-                        Layout.fillWidth: true
-                        spacing: Theme.spacingSmall
-                        Repeater {
-                            objectName: "newBatchGuessRepeater"
-                            model: page.guessChoices
-                            delegate: QQC2.Button {
-                                required property string modelData
-                                objectName: "newBatchGuessChip"
-                                property string value: modelData
-                                text: page.choiceLabel(modelData)
-                                checkable: true
-                                checked: modelData === page.pendingDate
-                                highlighted: checked
-                                Accessible.name: qsTr("Use the date %1").arg(text)
-                                onClicked: page.pickGuess(modelData)
-                            }
-                        }
-                    }
-                    Repeater {
-                        model: page.guess.notes
-                        delegate: QQC2.Label {
-                            required property string modelData
-                            objectName: "newBatchGuessNote"
-                            Layout.fillWidth: true
-                            font.pixelSize: Theme.fontBody
-                            color: Theme.muted
-                            wrapMode: Text.WordWrap
-                            text: modelData
-                        }
-                    }
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: Theme.spacingSmall
-                        PillButton {
-                            objectName: "newBatchGuessApply"
-                            text: qsTr("Use suggestion")
-                            icon.name: "dialog-ok-apply"
-                            QQC2.ToolTip.text: qsTr("Fills the empty description and date. Never changes what you typed.")
-                            onClicked: page.applyGuess()
-                        }
-                        PillButton {
-                            objectName: "newBatchGuessReplaceDescription"
-                            visible: descriptionField.text !== "" && descriptionField.text !== page.guess.description
-                            text: qsTr("Replace my description")
-                            onClicked: descriptionField.text = page.guess.description
-                        }
-                        PillButton {
-                            objectName: "newBatchGuessReplaceDate"
-                            visible: page.pendingDate !== "" && dateField.dateText !== "" && dateField.dateText !== page.pendingDate
-                            text: qsTr("Replace my date")
-                            onClicked: dateField.setDate(page.pendingDate)
-                        }
-                    }
+                GuessSuggestion {
+                    page: page
+                    descriptionField: descriptionField
+                    dateField: dateField
                 }
                 QQC2.Label {
                     objectName: "newBatchPrefillHint"
@@ -381,6 +329,26 @@ Kirigami.ScrollablePage {
                     Kirigami.FormData.label: page.quick ? qsTr("Folder name:") : qsTr("Name:")
                     placeholderText: page.quick ? qsTr("summer-74-lake-como+anna+peter") : qsTr("Family trips")
                     Accessible.description: page.quick ? qsTr("Made from the description until you edit it; kept exactly as you type it.") : ""
+                }
+                EstimatedDateField {
+                    id: dateField
+                    // on the quick form too, beside the folder name: a wrong guess is seen and
+                    // fixed in place before Create; nothing to click when it is right
+                    visible: true
+                    Kirigami.FormData.label: qsTr("Date (estimate):")
+                    namePrefix: "newBatch"
+                    help: page.dateHelp
+                }
+                QQC2.Label {
+                    objectName: "newBatchDateError"
+                    visible: page.showDateProblem
+                    text: page.dateProblem
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: page.dateProblem
+                    color: Kirigami.Theme.negativeTextColor
+                    font.pixelSize: Theme.fontBody
+                    wrapMode: Text.WordWrap
+                    Layout.maximumWidth: Theme.gu * 24
                 }
                 QQC2.Label {
                     objectName: "newBatchExportPath"
@@ -492,24 +460,6 @@ Kirigami.ScrollablePage {
                     placeholderText: qsTr("e.g. Lake trip, Grandpa's 70th")
                     maximumLength: 500
                     Accessible.name: qsTr("Description")
-                }
-                EstimatedDateField {
-                    id: dateField
-                    visible: page.showAll
-                    Kirigami.FormData.label: qsTr("Date (estimate):")
-                    namePrefix: "newBatch"
-                    help: page.dateHelp
-                }
-                QQC2.Label {
-                    objectName: "newBatchDateError"
-                    visible: page.showDateProblem
-                    text: page.dateProblem
-                    Accessible.role: Accessible.AlertMessage
-                    Accessible.name: page.dateProblem
-                    color: Kirigami.Theme.negativeTextColor
-                    font.pixelSize: Theme.fontBody
-                    wrapMode: Text.WordWrap
-                    Layout.maximumWidth: Theme.gu * 24
                 }
                 QQC2.Label {
                     visible: page.showAll
@@ -708,29 +658,25 @@ Kirigami.ScrollablePage {
                 SlotRow {
                     id: slot1
                     position: 1
-                    initialRotation: page.slotCarry(1).rotation
-                    initialMirror: page.slotCarry(1).mirror
+                    carry: page.slotCarry(1)
                     visible: page.showAll && slotsBox.checked
                 }
                 SlotRow {
                     id: slot2
                     position: 2
-                    initialRotation: page.slotCarry(2).rotation
-                    initialMirror: page.slotCarry(2).mirror
+                    carry: page.slotCarry(2)
                     visible: page.showAll && slotsBox.checked
                 }
                 SlotRow {
                     id: slot3
                     position: 3
-                    initialRotation: page.slotCarry(3).rotation
-                    initialMirror: page.slotCarry(3).mirror
+                    carry: page.slotCarry(3)
                     visible: page.showAll && slotsBox.checked
                 }
                 SlotRow {
                     id: slot4
                     position: 4
-                    initialRotation: page.slotCarry(4).rotation
-                    initialMirror: page.slotCarry(4).mirror
+                    carry: page.slotCarry(4)
                     visible: page.showAll && slotsBox.checked
                 }
                 QQC2.Label {
@@ -778,7 +724,7 @@ Kirigami.ScrollablePage {
                         // hidden slot rows do not count: the owner said all slots are loaded alike
                         const slots = slotsBox.checked ? [slot1, slot2, slot3, slot4] : [];
                         const collection = page.quick ? page.plan.collection : collectionField.text;
-                        bridge.newBatch(page.batchParent, nameField.text, page.showAll ? albumField.text : "", page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportTarget, exportFormatBox.currentValue, jpegSizeBox.currentValue, collection, page.filingShown ? boxField.value : 1, page.filingShown ? sectionField.text : "a", page.filingShown ? sectionSizeField.value : 140, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text, page.quick ? page.plan.batchFolder : "");
+                        bridge.newBatch(page.batchParent, nameField.text, page.albumToSend, page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportTarget, exportFormatBox.currentValue, jpegSizeBox.currentValue, collection, page.filingShown ? boxField.value : 1, page.filingShown ? sectionField.text : "a", page.filingShown ? sectionSizeField.value : 140, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text, page.quick ? page.plan.batchFolder : "");
                     }
                 }
                 PillButton {
