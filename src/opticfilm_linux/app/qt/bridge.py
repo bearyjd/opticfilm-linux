@@ -43,7 +43,7 @@ from opticfilm_linux.app.qt.sheet import (
     sheet_rows,
 )
 from opticfilm_linux.app.qt.theme import make_palette, qml_palette_colors
-from opticfilm_linux.app.qt.workflow_bridge import WorkflowBridge
+from opticfilm_linux.app.qt.workflow_bridge import Sender, WorkflowBridge
 from opticfilm_linux.app.state import EMPTY_STATE, AppState
 from opticfilm_linux.batch.model import ROTATIONS, SlideStatus
 
@@ -130,6 +130,7 @@ class Bridge(WorkflowBridge):
         load_command_text: str | None = None,
         load_runner_note: str = "",
         clock: Callable[[], float] = time.monotonic,  # the switch scan's deadline
+        notifier: Sender | None = None,  # the desktop notification; None sends nothing
     ) -> None:
         super().__init__(parent)
         self._init_switch(clock)
@@ -137,6 +138,7 @@ class Bridge(WorkflowBridge):
         self._load_command = load_command_text or load_command(None)
         self._load_runner_note = load_runner_note
         self._prefs = prefs
+        self._init_holder_alerts(notifier)
         self._theme = read_theme(prefs)
         self._update_palette()
         self._demo_dpi = demo_dpi or 0
@@ -215,6 +217,7 @@ class Bridge(WorkflowBridge):
                 self._pending_export = None
         self._remember(state)  # against the previous state, and before the window re-reads
         self._note_switch_state(state)
+        self._call_owner(state)
         self._state = state
         self._trays.set_rows([_tray_dict(t) for t in state.trays])
         self._sheet.set_rows(sheet_rows(state))
@@ -672,11 +675,13 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def closeAnyway(self) -> None:  # noqa: N802
+        self._stop_holder_alerts()
         self._controller.close_anyway()
 
     @Slot()
     def shutdown(self) -> None:
         self._drop_scan_intent()
+        self._stop_holder_alerts()
         self._timer.stop()
         self._destination.close()
         self._close_form_checks()

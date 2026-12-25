@@ -49,6 +49,7 @@ from opticfilm_linux.app.state import (
     ExportView,
     FreeSpaceView,
     LayoutCommit,
+    ScanEnd,
     build_state,
 )
 from opticfilm_linux.app.status import CachedStatusScanner, StatusPoller
@@ -158,6 +159,7 @@ class Controller(
         self._reported = EMPTY_STATE
 
     def _initialize_jobs(self) -> None:
+        self._scan_end: ScanEnd | None = None  # the latest scan that ended, for the window
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
@@ -545,7 +547,18 @@ class Controller(
             "locked_dir": self._locked_dir,
             "layout_commit": self._layout_commit,
             **self._switch_history(),
+            "scan_end": self._scan_end,
         }
+
+    def _note_scan_end(self, event: ScanFinished) -> None:
+        """For the window's call to the owner; the open session only, never while closing."""
+        if self._closing.is_set():
+            return
+        with self._lock:
+            count = self._scan_end.count + 1 if self._scan_end is not None else 1
+            self._scan_end = ScanEnd(
+                count, self._batch_session, event.number, event.ok, event.driver_exit
+            )
 
     # -- events and refresh --------------------------------------------------------------
 
@@ -571,6 +584,7 @@ class Controller(
         if session is self._session:  # never for a session being closed
             self._submit_auto_due()
             for event in finished:
+                self._note_scan_end(event)
                 self._auto_eject_after(event)
             self._resume_metadata_update()  # also after a failed scan, which ends without a finish
 

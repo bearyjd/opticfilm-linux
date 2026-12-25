@@ -127,5 +127,13 @@ Kirigami.Dialog {
             onToggled: on => bridge.setLoadAndScan(on)
             switchObject.objectName: "loadAndScanSwitch"
         }
+        Setting {
+            objectName: "holderAlertsSetting"
+            label: qsTr("Call me when a holder is done (sound and notification)")
+            detail: qsTr("On by default. A sound and a desktop notification when a holder is scanned or the scanner needs you. Never for an ordinary click. Off: nothing is sent.")
+            value: bridge.holderAlertsEnabled
+            onToggled: on => bridge.setHolderAlerts(on)
+            switchObject.objectName: "holderAlertsSwitch"
+        }
     }
 }

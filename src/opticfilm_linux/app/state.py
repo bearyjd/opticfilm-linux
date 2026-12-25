@@ -251,6 +251,18 @@ class Created:
 
 
 @dataclass(frozen=True)
+class ScanEnd:
+    """The latest scan job that fully ended (``ScanFinished``) in the batch ``batch_session``.
+    ``count`` grows with each one, so the same end is never mistaken for a new one."""
+
+    count: int
+    batch_session: int
+    number: int
+    ok: bool
+    driver_exit: int = 0
+
+
+@dataclass(frozen=True)
 class AppState:
     batch_name: str | None
     readonly: bool
@@ -313,6 +325,7 @@ class AppState:
     switch_carry: SwitchCarry | None = None  # only while no batch is open after a switch
     lifecycle_finished: int = 0  # batch changes finished, successful or not; see tickets
     created: Created | None = None  # the latest create that attached; kept after a close
+    scan_end: ScanEnd | None = None  # the latest scan that ended; kept after a close
 
 
 EMPTY_STATE = AppState(

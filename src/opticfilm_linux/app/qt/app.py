@@ -178,6 +178,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _desktop_notifier(app: Any):
+    """Imported late, like the rest of the Qt side: ``opticfilm`` must start without PySide6."""
+    from opticfilm_linux.app.qt.notifications import desktop_notifier  # noqa: PLC0415
+
+    return desktop_notifier(app)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
@@ -217,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         demo_dpi,
         load_command_text=load_command_text(),
         load_runner_note=load_runner_note(),
+        notifier=_desktop_notifier(app),
     )
     provider = PreviewProvider(lambda n, p, kind: controller.preview_path(n, p, kind))
     engine, warnings = create_engine(bridge, provider)
