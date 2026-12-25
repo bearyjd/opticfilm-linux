@@ -265,6 +265,7 @@ Kirigami.ScrollablePage {
                 QQC2.TextArea {
                     id: knowField
                     objectName: "newBatchKnow"
+                    background: FieldBackground { control: knowField }
                     Kirigami.FormData.label: page.quick ? qsTr("Describe the collection:") : qsTr("What do you know about this batch?")
                     Kirigami.FormData.labelAlignment: Qt.AlignTop
                     placeholderText: page.quick ? qsTr("e.g. Summer 1974, Lake Como, Anna and Peter") : qsTr("e.g. Maine trip, summer 1974, Kodachrome, Grandma's camera")
@@ -309,6 +310,7 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: nameField
                     objectName: "newBatchName"
+                    background: FieldBackground { control: nameField }
                     Kirigami.FormData.label: page.quick ? qsTr("Folder name:") : qsTr("Name:")
                     placeholderText: page.quick ? qsTr("summer-74-lake-como+anna+peter") : qsTr("Family trips")
                     Accessible.description: page.quick ? qsTr("Made from the description until you edit it; kept exactly as you type it.") : ""

@@ -40,7 +40,7 @@ class StartBridge(QuickBridge):
         str, lambda self: self._name_check.problem, notify=nameTakenProblemChanged
     )
     exportFolderNote = Property(  # noqa: N815
-        str, lambda self: self._folder_check.problem, notify=exportFolderNoteChanged
+        str, lambda self: self._export_note_check.problem, notify=exportFolderNoteChanged
     )
 
     def _start_form_checks(self) -> None:
@@ -50,14 +50,14 @@ class StartBridge(QuickBridge):
         self._name_check.changed.connect(self.nameTakenProblemChanged)
         self._start_quick_checks()
         note = form_checks.export_folder_note
-        self._folder_check = DestinationCheck(self, probe=note, pending="")
-        self._folder_check.changed.connect(self.exportFolderNoteChanged)
+        self._export_note_check = DestinationCheck(self, probe=note, pending="")
+        self._export_note_check.changed.connect(self.exportFolderNoteChanged)
 
     def _close_form_checks(self) -> None:
         self._parent_check.close()
         self._name_check.close()
         self._close_quick_checks()
-        self._folder_check.close()
+        self._export_note_check.close()
 
     @Slot()
     def requestParentPrefill(self) -> None:  # noqa: N802
@@ -76,7 +76,7 @@ class StartBridge(QuickBridge):
         """Ask whether the export folder already holds another batch's pictures; the answer
         arrives in ``exportFolderNote``."""
         recent = tuple(r.path for r in recent_batches(self._prefs))
-        self._folder_check.request(QUrl(folder_url).toLocalFile(), recent)
+        self._export_note_check.request(QUrl(folder_url).toLocalFile(), recent)
 
     @Slot()
     def reopenLast(self) -> None:  # noqa: N802

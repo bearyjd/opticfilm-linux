@@ -19,7 +19,13 @@ from PySide6.QtTest import QTest
 from switch_rig import Form, Rig, saved, url
 
 from opticfilm_linux.app import places, quick_batch
-from opticfilm_linux.app.prefs import LAST_ALBUM_KEY, LAST_BOX_KEY
+from opticfilm_linux.app.prefs import (
+    EXPORT_FOLDER_KEY,
+    LAST_ALBUM_KEY,
+    LAST_BOX_KEY,
+    LAST_COLLECTION_KEY,
+    LAST_SECTION_SIZE_KEY,
+)
 from opticfilm_linux.scanner.base import ScannerStatus
 
 qapp = smoke.qapp
@@ -377,6 +383,39 @@ def test_hidden_fields_never_carry_an_earlier_batchs_values(make, base, tmp_path
     assert manifest.get("album", "") == "" and manifest.get("box", 1) == 1
 
 
+def test_batch_b_files_only_under_its_own_folder_after_batch_a(make, base, tmp_path):
+    """The owner's session of 2026-12-25: a new batch was filed under the previous collection.
+    On the quick path the collection and export folder follow only from this batch's folder,
+    also when the saved preferences still hold the earlier collection's."""
+    prefs = smoke.manual_export_prefs()
+    rig = make(base, box_folders=True, prefs=prefs)
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.bridge.hasBatch)
+    rig.bridge.closeBatch()
+    rig.wait(lambda: not rig.bridge.hasBatch)
+    for key, value in (
+        (LAST_COLLECTION_KEY, FOLDER),
+        (EXPORT_FOLDER_KEY, url(base / FOLDER)),
+        (LAST_SECTION_SIZE_KEY, "50"),
+    ):
+        prefs.set(key, value)  # what an earlier version saved, whatever this one does
+    second = "Winter 1980, Alpine hut"
+    form = describe(rig, second)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    assert form.get("newBatchCollection") == ""
+    click(form)
+    rig.wait(lambda: rig.bridge.hasBatch and rig.bridge.batchName != FOLDER)
+    folder = rig.bridge.batchName
+    assert folder.startswith("winter-80")
+    manifest = saved(base / folder / "working-scans")
+    assert manifest["collection"] == folder
+    assert manifest["defaults"]["export_dir"] == str(base)
+    assert manifest.get("section_size", 140) == 140
+    assert "lake-como" not in (base / folder / "working-scans" / "batch.json").read_text()
+
+
 def test_a_missing_base_blocks_create_with_a_plain_message(make, tmp_path):
     gone = tmp_path / "drive" / "slides"  # the drive is unplugged
     rig = make(gone)
@@ -472,3 +511,26 @@ def test_an_album_typed_under_more_options_is_sent_after_closing_it(make, base, 
     click(form)
     rig.wait(lambda: rig.bridge.hasBatch)
     assert saved(work).get("album") == "Trips"
+
+
+def test_the_quick_forms_own_fields_wear_the_rounded_look(make, base):
+    """#194's look for the quick form's new fields: the cards' corners and a visible edge."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor
+
+    rig = make(base)
+    form = describe(rig)
+    rig.settle()
+    image = rig.root.grabWindow().scaled(rig.root.width(), rig.root.height())
+    for name in ("newBatchKnow", "newBatchName"):
+        field = form.find(name)
+        background = field.property("background")
+        assert background.property("radius") >= 4, name
+        edge = QColor(background.property("edge")).name()
+
+        def at(x, y, field=field):
+            point = field.mapToScene(QPointF(x, y))
+            return image.pixelColor(int(point.x()), int(point.y())).name()
+
+        assert at(0.5, field.height() / 2) == edge, name  # the edge, half way down
+        assert at(0.5, 0.5) != edge, name  # the corner is rounded off
