@@ -94,12 +94,12 @@ def _wait_for(condition, timeout=10.0):
 
 def test_fresh_profile_shows_the_automatic_flow_defaults(window):
     bridge, _controller, root, _prefs = window()
-    assert not bridge.autoEjectEnabled and not bridge.loadAndScanEnabled
+    assert bridge.autoEjectEnabled and not bridge.loadAndScanEnabled
     assert bridge.skipEmptyEnabled and bridge.autoExportDefault
     expected = {
         "autoExportDefaultSwitch": True,
         "skipEmptySwitch": True,
-        "autoEjectSwitch": False,
+        "autoEjectSwitch": True,
     }
     for name, checked in expected.items():
         switch = _find(root, name)
@@ -118,16 +118,16 @@ def test_settings_action_exists_and_dialog_opens(window):
 
 def test_toggles_save_and_apply_live(window):
     bridge, controller, root, prefs = window()
-    _toggle(root, "autoEjectSwitch")
-    assert controller.auto_eject_enabled is True
-    assert preferences.read_switch(prefs, preferences.AUTO_EJECT_KEY) is True
+    _toggle(root, "autoEjectSwitch")  # on by default: the first toggle turns it off
+    assert controller.auto_eject_enabled is False
+    assert preferences.read_switch(prefs, preferences.AUTO_EJECT_KEY) is False
     _toggle(root, "skipEmptySwitch")
     assert controller.skip_empty_enabled is False
     assert bridge.skipEmptyEnabled is False
     assert preferences.read_switch(prefs, preferences.SKIP_EMPTY_KEY) is False
     _toggle(root, "autoEjectSwitch")
-    assert controller.auto_eject_enabled is False
-    assert preferences.read_switch(prefs, preferences.AUTO_EJECT_KEY) is False
+    assert controller.auto_eject_enabled is True
+    assert preferences.read_switch(prefs, preferences.AUTO_EJECT_KEY) is True
 
 
 def test_skip_gaps_switch_saves_and_applies_live(window):
@@ -185,7 +185,7 @@ def test_env_locks_the_switch_and_names_the_variable(window):
     assert "OPTICFILM_AUTO_EJECT" in note.property("text")
     bridge.setAutoEject(False)  # even a direct call cannot override it
     assert controller.auto_eject_enabled is True
-    assert preferences.read_switch(prefs, preferences.AUTO_EJECT_KEY) is False
+    assert prefs.get(preferences.AUTO_EJECT_KEY) is None  # nothing was saved
 
 
 def test_env_off_beats_a_saved_on(window):

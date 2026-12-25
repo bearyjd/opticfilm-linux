@@ -13,6 +13,7 @@ from opticfilm_linux.scanner.select import (
     AUTO_EJECT_ENV,
     LOAD_AND_SCAN_ENV,
     SKIP_EMPTY_ENV,
+    SKIP_GAPS_ENV,
     UPDATE_METADATA_ENV,
 )
 
@@ -35,6 +36,7 @@ def clean_env(monkeypatch):
 
 
 ON_BY_DEFAULT = (
+    preferences.AUTO_EJECT_KEY,  # owner, 2026-12-25: on once H5, H7 and H8 passed twice each
     preferences.AUTO_EXPORT_KEY,
     preferences.SKIP_EMPTY_KEY,
     preferences.UPDATE_METADATA_KEY,
@@ -47,8 +49,18 @@ def test_switches_on_a_fresh_profile_follow_the_defaults(key):
 
 
 def test_never_run_on_hardware_switches_stay_off_by_default():
-    assert preferences.read_switch(MemoryPrefs(), preferences.AUTO_EJECT_KEY) is False
     assert preferences.read_switch(MemoryPrefs(), preferences.LOAD_AND_SCAN_KEY) is False
+
+
+def test_automatic_eject_is_on_on_a_fresh_profile():
+    assert preferences.read_switch(MemoryPrefs(), preferences.AUTO_EJECT_KEY) is True
+
+
+def test_an_unreadable_automatic_eject_variable_locks_it_off(monkeypatch):
+    """It moves the motor and is now on by default: junk must never defer to that default."""
+    monkeypatch.setenv(AUTO_EJECT_ENV, "maybe")
+    result = startup_switches(MemoryPrefs())
+    assert result["auto_eject"] is False and "auto_eject" in result["env_locked"]
 
 
 @pytest.mark.parametrize("key", ON_BY_DEFAULT)
@@ -61,7 +73,7 @@ def test_saved_off_wins_over_the_new_on_default(key):
 def test_fresh_profile_startup_switches(monkeypatch):
     values = startup_switches(MemoryPrefs())
     assert values["skip_empty"] is True
-    assert values["auto_eject"] is False and values["load_and_scan"] is False
+    assert values["auto_eject"] is True and values["load_and_scan"] is False
 
 
 def test_saved_off_and_env_still_decide_startup(monkeypatch):
@@ -88,8 +100,11 @@ def test_switch_round_trips(key):
 @pytest.mark.parametrize("junk", ["", "maybe", "2", "yes please", "None", "\x00"])
 def test_malformed_stored_value_is_off(junk):
     store = MemoryPrefs()
-    store.set(preferences.AUTO_EJECT_KEY, junk)
-    assert preferences.read_switch(store, preferences.AUTO_EJECT_KEY) is False
+    store.set(preferences.SKIP_GAPS_KEY, junk)
+    assert preferences.read_switch(store, preferences.SKIP_GAPS_KEY) is False
+    if junk.strip():  # blank reads as never saved, which is now on for automatic eject
+        store.set(preferences.AUTO_EJECT_KEY, junk)
+        assert preferences.read_switch(store, preferences.AUTO_EJECT_KEY) is False
 
 
 def test_unknown_key_is_refused():
@@ -137,10 +152,11 @@ def test_startup_switches_apply_the_matrix(monkeypatch, env, pref):
     preferences.remember_switch(store, preferences.SKIP_EMPTY_KEY, pref)
     result = startup_switches(store)
     expected = {"1": True, "0": False}.get(env, pref)
-    assert result["auto_eject"] is expected
+    # automatic eject moves the motor: junk locks it off instead of deferring to the saved value
+    assert result["auto_eject"] is (False if env == "junk" else expected)
     assert result["skip_empty"] is expected
-    locked = env in ("1", "0")
-    assert result["env_locked"] == (frozenset({"auto_eject", "skip_empty"}) if locked else set())
+    locked = {"auto_eject", "skip_empty"} if env in ("1", "0") else set()
+    assert result["env_locked"] == (locked | ({"auto_eject"} if env == "junk" else set()))
 
 
 def test_load_and_scan_is_off_on_a_fresh_profile():
@@ -174,12 +190,12 @@ def test_load_and_scan_env_beats_the_saved_value(monkeypatch, env, expected, loc
 
 
 def test_junk_in_the_other_switches_still_defers_to_the_saved_value(monkeypatch):
-    monkeypatch.setenv(AUTO_EJECT_ENV, "maybe")
+    monkeypatch.setenv(SKIP_GAPS_ENV, "maybe")
     store = MemoryPrefs()
-    preferences.remember_switch(store, preferences.AUTO_EJECT_KEY, True)
+    preferences.remember_switch(store, preferences.SKIP_GAPS_KEY, True)
     result = startup_switches(store)
-    assert result["auto_eject"] is True
-    assert "auto_eject" not in result["env_locked"]
+    assert result["skip_gaps"] is True
+    assert "skip_gaps" not in result["env_locked"]
 
 
 def test_startup_skip_gaps_is_saved_and_the_env_wins(monkeypatch):

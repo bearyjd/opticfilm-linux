@@ -53,7 +53,7 @@ Tick each item.
 | JPEG size | **3600 dpi size**: the same as full size at 3600 dpi; it caps a 7200 dpi scan at 3600 dpi | Start page |
 | Skip empty openings | **on** | **Workflow settings…**, or `OPTICFILM_SKIP_EMPTY` (the variable wins and locks the switch) |
 | Keep raw scans after export | **on**, for now. This is the one switch for the raw scans: untick it on the Start page (or set `DEFAULT_KEEP_RAW` in `app/prefs.py` to change the default of new batches) and the app frees each tray's raw scans after its export is verified. The owner turns it off after two supervised trays. That freeing path has **never run on hardware**. | Start page, per batch |
-| Automatic eject | **off**, never run on hardware | **Workflow settings…**, or `OPTICFILM_AUTO_EJECT` |
+| Automatic eject | **on** (since hardware rungs H5, H7 and H8 each passed twice) | **Workflow settings…**, or `OPTICFILM_AUTO_EJECT` (a value that is not on/off locks it off) |
 | Load & scan | **off**, never run on hardware | **Workflow settings…**, or `OPTICFILM_LOAD_AND_SCAN` |
 
 A switch you already saved in **Workflow settings…** keeps its saved value; the new defaults
@@ -173,9 +173,10 @@ With the defaults, the steady-state loop per tray is: eject, swap the holder, **
 automatic; raw scans are kept). You only open a tray for slides that were flagged. The first
 hands-free tray with these defaults has not been run on the scanner.
 
-- The holder **stays latched** after a scan. Automatic eject exists but is **off by default**: switch it on in
-  **Workflow settings…** (saved between runs) or set `OPTICFILM_AUTO_EJECT=1` (also `true`, `yes`,
-  `on`) before starting the app; the variable overrides the saved setting and locks the switch.
+- Automatic eject is **on by default**: after a good scan the app ejects the holder. Switch it off in
+  **Workflow settings…** (saved between runs) or set `OPTICFILM_AUTO_EJECT=0` (also `false`, `no`,
+  `off`) before starting the app; the variable overrides the saved setting and locks the switch, and
+  a value that is not on/off locks it off.
   It then runs its own eject once a good scan has fully ended. It skips with a banner ("Automatic eject skipped") and
   does not retry if the scan failed, the driver exited with an error, the batch is closing or the
   scanner state is unknown. It has **not** been run on the scanner, supervised or not

@@ -23,7 +23,7 @@ scripts/: check_spike.py, poll_report.py (diagnostics), rehearse.py (profiling),
 scan_holder(ScanSettings) -> RawSweep -> split_slides -> enhance -> previews + flags -> manifest
  -> review/accept -> export (TIFF16 | PNG8 | JPEG, sRGB, XMP) -> verify -> optional raw cleanup
 Hands-free (opt-in per batch: auto_export, default False): app/auto.py AutoPipeline accepts, exports, verifies, cleans.
-OPTICFILM_AUTO_EJECT=1 (default off): after a good scan the app ejects the holder itself (holder.py).
+OPTICFILM_AUTO_EJECT (default on; 0 or junk turns it off): after a good scan the app ejects the holder itself (holder.py).
 Metadata (description/date) edits after export: batch/meta_sync.py + jpeg_rewrite.py patch XMP only.
 Raw sweeps stay on disk until explicit/guarded cleanup after verified export.
 
