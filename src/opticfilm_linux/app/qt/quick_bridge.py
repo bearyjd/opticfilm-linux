@@ -12,7 +12,8 @@ from PySide6.QtCore import Property, QUrl, Signal, Slot
 from opticfilm_linux.app import quick_batch
 from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
-from opticfilm_linux.batch.folder_name import folder_name
+from opticfilm_linux.batch.folder_name import folder_name, read_folder
+from opticfilm_linux.batch.metadata import EstimatedDate
 
 # Shown while the folder is being looked at: Create waits, so an existing folder is never used
 # without the owner seeing the note first
@@ -85,10 +86,15 @@ class QuickBridge(SwitchBridge):
         quick_batch.remember_places(self._prefs, base, _local(work_url), box_folders=box_folders)
         self.placesChanged.emit()
 
-    @Slot(str, result=str)
-    def folderName(self, text: str) -> str:  # noqa: N802
-        """The collection folder proposed from the description; a pure guess."""
-        return folder_name(text)
+    @Slot(str, str, result=str)
+    def folderName(self, text: str, date: str) -> str:  # noqa: N802
+        """The collection folder proposed from the description and the date the form will save
+        ("" for none; one it would refuse leaves the text's own); a pure guess."""
+        try:
+            saved = EstimatedDate.parse(date.strip()) if date.strip() else None
+        except ValueError:
+            return folder_name(text)
+        return read_folder(text, date=saved).name
 
     @Slot(str, str, str, bool, result="QVariantMap")
     def planBatch(self, library_url: str, work_url: str, folder: str, box_folders: bool) -> dict:  # noqa: N802

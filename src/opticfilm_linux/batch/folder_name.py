@@ -103,27 +103,47 @@ def _cap(name: str) -> str:
     return (head[:cut] if cut > 0 else head).rstrip("+-")
 
 
-def read_folder(text: str, *, this_year: int | None = None) -> FolderReading:
-    """The proposed folder name for ``text`` and the date the form saves, from one reading."""
+_GUESSED = object()  # read_folder's date: the one the text gives
+
+
+def _corrected(reading: Reading, date: EstimatedDate | None, hi: int) -> tuple[str, str]:
+    """The prefix and the words for a date the owner set instead of the one the text gives: the
+    first place the text says that year (with its month, when one is saved) is taken out, and
+    every other word and number stays, the year the text gave included."""
+    if date is None:
+        return "", reading.scanned
+    month = rf"\b{MONTH_LABELS[date.month - 1]}[a-z]*\.?\s+" if date.month else ""
+    said = re.compile(rf"(?:{month})?\b{date.year}\b" if month else rf"\b{date.year}\b", re.I)
+    prefix = f"{MONTH_LABELS[date.month - 1]}-{_two_digits(date.year, hi)}" if date.month else ""
+    return prefix or str(date.year), said.sub(" ", reading.scanned, count=1)
+
+
+def read_folder(text: str, *, this_year: int | None = None, date=_GUESSED) -> FolderReading:
+    """The proposed folder name for ``text`` and the date the form saves, from one reading.
+    ``date`` is the date the form will save when the owner changed it (None: no date)."""
     year = this_year if this_year is not None else datetime.date.today().year
     reading = read_text(text if isinstance(text, str) else "", this_year=year)
     if reading.kept:  # already in the convention: as typed
         return FolderReading(_cap(reading.scanned), reading.guess.date)
-    prefix = _prefix(reading, year - LATEST_YEAR_BACK)
-    plain = unicodedata.normalize("NFKC", reading.rest)  # "ﬁ" is fi, "①" is 1
+    if date is _GUESSED or date == reading.guess.date:
+        date = reading.guess.date
+        prefix, rest = _prefix(reading, year - LATEST_YEAR_BACK), reading.rest
+    else:
+        prefix, rest = _corrected(reading, date, year - LATEST_YEAR_BACK)
+    plain = unicodedata.normalize("NFKC", rest)  # "ﬁ" is fi, "①" is 1
     topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
     body = "+".join("-".join(words) for words in topics if words)
     name = f"{prefix}-{body}" if prefix and body else prefix or body
     name = _cap(unicodedata.normalize("NFC", name).lstrip("."))
-    return FolderReading(_unambiguous(name, reading, year), reading.guess.date)
+    return FolderReading(_unambiguous(name, date, year), date)
 
 
-def _unambiguous(name: str, reading: Reading, year: int) -> str:
+def _unambiguous(name: str, date: EstimatedDate | None, year: int) -> str:
     """A name built from words that happens to start like a convention date ("may-72-harbor"
     from "may 72, harbor", which saved no date) is joined with "+" there, so it never reads back
-    as a date the text did not save. Every word stays."""
+    as a date the form does not save. Every word stays."""
     again = read_text(name, this_year=year)
-    if again.kept and again.guess.date is not None and again.guess.date != reading.guess.date:
+    if again.kept and again.guess.date is not None and again.guess.date != date:
         return name.replace("-", "+", 1)
     return name
 

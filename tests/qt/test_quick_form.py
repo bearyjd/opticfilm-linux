@@ -111,6 +111,26 @@ def test_a_folder_name_edited_by_hand_no_longer_follows_the_description(make, ba
     assert form.get("newBatchExportPath") == str(base / "My Own + Name")
 
 
+def test_a_corrected_date_renames_the_apps_own_folder_name(make, base):
+    """No extra click: the folder name follows the saved date while it is still the app's."""
+    rig = make(base)
+    form = describe(rig, "Ann born 1950, party 1975")
+    rig.wait(lambda: form.get("newBatchName") == "1950-ann-born+party-1975")
+    form.set("newBatchYear", "1975")
+    rig.wait(lambda: form.get("newBatchName") == "1975-ann-born-1950+party")
+    assert form.get("newBatchExportPath") == str(base / "1975-ann-born-1950+party")
+
+
+def test_a_corrected_date_never_changes_a_typed_folder_name(make, base):
+    rig = make(base)
+    form = describe(rig, "Ann born 1950, party 1975")
+    rig.wait(lambda: form.get("newBatchName") == "1950-ann-born+party-1975")
+    form.set("newBatchName", "ann-and-the-party")
+    form.set("newBatchYear", "1975")
+    rig.settle(0.2)
+    assert form.get("newBatchName") == "ann-and-the-party"
+
+
 def test_a_typed_description_is_never_replaced(make, base):
     rig = make(base)
     form = Form(rig)
