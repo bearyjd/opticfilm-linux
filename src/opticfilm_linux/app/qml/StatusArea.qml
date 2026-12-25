@@ -12,6 +12,7 @@ QQC2.ScrollView {
     readonly property int entryLimit: shortWindow ? 1 : 3
     readonly property bool firstLoadActive: firstLoadCard.active
     readonly property bool firstLoadAvailable: firstLoadCard.available
+    readonly property bool firstLoadCancelOpen: firstLoadCard.cancelOpen
     readonly property var entryKeys: [
         {key: "activeFirstLoad", present: firstLoadAvailable && firstLoadActive},
         {key: "error", present: bridge.hasBanner},
@@ -35,6 +36,7 @@ QQC2.ScrollView {
         seenBlockingCount = blockingCount;
     }
     signal loadHelp()
+    signal enterRefused(Item button)  // Enter on a status button never presses it
     signal confirmScanner()
     signal reviewEmptyFrames()
 
@@ -148,7 +150,8 @@ QQC2.ScrollView {
                 wrapMode: Text.Wrap
                 text: bridge.autoStatus
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 objectName: "freeHeldRaw"
                 visible: bridge.heldTray > 0 && !bridge.readonly
                 text: qsTr("Approve settings and release raw cleanup")
@@ -166,7 +169,8 @@ QQC2.ScrollView {
                 id: emptyTextSlot
                 Layout.fillWidth: true
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 objectName: "confirmEmptyFrames"
                 visible: bridge.emptyConfirmationTray > 0 && !bridge.readonly
                 text: qsTr("Review %1 empty frames in tray %2").arg(bridge.emptyConfirmationCount).arg(bridge.emptyConfirmationTray)
@@ -192,7 +196,8 @@ QQC2.ScrollView {
                 type: Kirigami.MessageType.Warning
                 text: qsTr("Holder latch is unknown. Reseat and latch the holder before scanning.")
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 objectName: "confirmHolderLatched"
                 visible: bridge.canConfirmHolderLatched
                 text: qsTr("Confirm holder is seated and latched")
@@ -237,7 +242,8 @@ QQC2.ScrollView {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spacingSmall
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 objectName: "statusMore"
                 visible: area.hiddenEntryCount > 0
                 flat: true
@@ -273,6 +279,30 @@ QQC2.ScrollView {
             color: bridge.loadScanPhase === "failed" ? Theme.warn : Theme.text
             text: phaseTexts[bridge.loadScanPhase] || ""
         }
+        RowLayout {
+            objectName: "queuedLayoutRow"
+            // Finish box or Next section pressed while work runs: it applies at the next scan press
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing
+            Layout.rightMargin: Theme.spacing
+            visible: bridge.queuedLayout !== ""
+            spacing: Theme.spacing
+            QQC2.Label {
+                objectName: "queuedLayoutText"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Next holder → %1").arg(bridge.queuedLayout)
+            }
+            QQC2.Button {
+                objectName: "cancelQueuedLayout"
+                text: qsTr("Cancel")
+                icon.name: "dialog-cancel"
+                // Enter never cancels (some themes click any button on Enter)
+                Keys.onReturnPressed: event => event.accepted = true
+                Keys.onEnterPressed: event => event.accepted = true
+                onClicked: bridge.cancelQueuedLayout()
+            }
+        }
         GridLayout {
             id: scannerRow
             columns: area.compact ? 1 : 7
@@ -296,7 +326,8 @@ QQC2.ScrollView {
                 Layout.fillWidth: true
                 spacing: Theme.spacingSmall
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 id: loadHelpLink
                 objectName: "loadHelpLink"
                 visible: !bridge.readonly && bridge.scannerStatus === "not_ready"
@@ -305,7 +336,8 @@ QQC2.ScrollView {
                 icon.name: "help-contextual"
                 onClicked: area.loadHelp()
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 id: confirmScannerButton
                 objectName: "confirmScannerButton"
                 visible: !bridge.readonly && bridge.scannerStatus === "interrupted"
@@ -321,7 +353,8 @@ QQC2.ScrollView {
                 visible: active
                 sourceComponent: ScanOpeningsSelector {}
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 id: ejectButton
                 objectName: "ejectButton"
                 implicitHeight: Math.round(Theme.gu * 40 / 18)
@@ -345,7 +378,8 @@ QQC2.ScrollView {
                 HoverHandler {
                     id: loadNextHover
                 }
-                SoftButton {
+                ScannerButton {
+                    onEnterRefused: button => area.enterRefused(button)
                     id: loadNextButton
 
                     objectName: "loadNextButton"
@@ -357,7 +391,8 @@ QQC2.ScrollView {
                     onClicked: bridge.loadNextHolder()
                 }
             }
-            SoftButton {
+            ScannerButton {
+                onEnterRefused: button => area.enterRefused(button)
                 id: loadAndScanButton
                 objectName: "loadAndScanButton"
                 // only with the Load & scan setting on (off by default); pressing it is the

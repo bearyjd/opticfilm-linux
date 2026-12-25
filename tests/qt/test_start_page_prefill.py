@@ -71,13 +71,15 @@ def fresh(qapp, sweep600_dir):
     engine.deleteLater()
 
 
-def test_the_empty_form_is_prefilled_from_the_last_batch(remembered, tmp_path):
+def test_the_last_batchs_filing_fields_are_never_put_on_the_form(remembered, tmp_path):
+    """A new batch filed under the previous collection is how pictures reached the wrong
+    family's folder (the owner's session of 2026-12-25); see test_new_batch_starts_clean."""
     form = Form(*remembered, tmp_path)
-    assert form.get("newBatchCollection") == "Family"
-    assert form.get("newBatchAlbum") == "Maine"
-    assert form.get("newBatchSection") == "c"
-    assert form.get("newBatchSectionSize", "value") == 120
-    assert form.get("newBatchBox", "value") == 4
+    assert form.get("newBatchCollection") == ""
+    assert form.get("newBatchAlbum") == ""
+    assert form.get("newBatchSection") == "a"
+    assert form.get("newBatchSectionSize", "value") == 140
+    assert form.get("newBatchBox", "value") == 1
 
 
 def test_a_first_run_keeps_the_form_defaults(fresh, tmp_path):
@@ -86,21 +88,6 @@ def test_a_first_run_keeps_the_form_defaults(fresh, tmp_path):
     assert form.get("newBatchSection") == "a"
     assert form.get("newBatchSectionSize", "value") == 140
     assert form.get("newBatchBox", "value") == 1
-
-
-def test_typed_values_are_never_overwritten_by_the_prefill(remembered, tmp_path):
-    form = Form(*remembered, tmp_path)
-    form.set("newBatchCollection", "Mine")
-    form.set("newBatchAlbum", "Mine")
-    form.set("newBatchSection", "b")
-    form.set("newBatchSectionSize", 77, "value")
-    form.set("newBatchBox", 9, "value")
-    form.call("prefillFromLastBatch")
-    assert form.get("newBatchCollection") == "Mine"
-    assert form.get("newBatchAlbum") == "Mine"
-    assert form.get("newBatchSection") == "b"
-    assert form.get("newBatchSectionSize", "value") == 77
-    assert form.get("newBatchBox", "value") == 9
 
 
 def test_the_name_comes_from_the_first_phrase_of_the_notes(fresh, tmp_path):
@@ -143,11 +130,10 @@ def test_creating_a_batch_remembers_its_filing_fields(fresh, tmp_path):
     form.find("startPage").setProperty("parentFolder", QUrl.fromLocalFile(str(tmp_path)))
     assert QMetaObject.invokeMethod(form.find("createBatch"), "click")
     # the filing fields are saved from the commit, which may arrive a poll after the batch
-    smoke._wait(bridge, lambda: bridge.hasBatch and bridge.nextBox == 4)
+    smoke._wait(bridge, lambda: bridge.hasBatch and layout_defaults(bridge._prefs).next_box == 4)
     defaults = layout_defaults(bridge._prefs)
     assert (defaults.collection, defaults.album, defaults.section) == ("Family", "Maine", "b")
     assert (defaults.section_size, defaults.next_box) == (100, 4)
-    assert (bridge.lastCollection, bridge.lastSection, bridge.nextBox) == ("Family", "b", 4)
 
 
 def test_a_failed_create_remembers_nothing(fresh, tmp_path):
@@ -163,13 +149,6 @@ def test_a_failed_create_remembers_nothing(fresh, tmp_path):
     )
     smoke._wait(bridge, lambda: bridge.hasBanner)
     assert layout_defaults(bridge._prefs).next_box == 1
-
-
-def test_an_emptied_field_is_refilled_from_the_last_batch(remembered, tmp_path):
-    form = Form(*remembered, tmp_path)
-    form.set("newBatchAlbum", "")
-    form.call("prefillFromLastBatch")
-    assert form.get("newBatchAlbum") == "Maine"
 
 
 def test_choosing_a_folder_proposes_the_name_without_any_other_call(fresh, tmp_path):
@@ -199,7 +178,8 @@ def test_the_hint_shows_only_when_something_was_prefilled(fresh, remembered, tmp
     assert not bare.get("newBatchPrefillHint", "visible")
     bare.set_folder(tmp_path / "Mimi_Foundry-Work")
     assert bare.get("newBatchPrefillHint", "visible")
-    assert Form(*remembered, tmp_path, folder=False).get("newBatchPrefillHint", "visible")
+    # a remembered layout no longer fills anything, so it shows no hint either
+    assert not Form(*remembered, tmp_path, folder=False).get("newBatchPrefillHint", "visible")
 
 
 def test_a_failed_create_then_an_open_remembers_nothing_stale(fresh, tmp_path):

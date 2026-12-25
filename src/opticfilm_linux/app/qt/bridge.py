@@ -4,6 +4,8 @@ No behaviour lives here beyond translating types, debouncing slider moves, and r
 recent batches. Everything it calls on the controller returns at once.
 """
 
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,6 @@ from opticfilm_linux.app.prefs import (
     Prefs,
     export_defaults,
     forget_batch,
-    layout_defaults,
     read_theme,
     recent_batches,
     remember_batch,
@@ -127,8 +128,10 @@ class Bridge(WorkflowBridge):
         parent=None,
         load_command_text: str | None = None,
         load_runner_note: str = "",
+        clock: Callable[[], float] = time.monotonic,  # the switch scan's deadline
     ) -> None:
         super().__init__(parent)
+        self._init_switch(clock)
         self._controller = controller
         self._load_command = load_command_text or load_command(None)
         self._load_runner_note = load_runner_note
@@ -155,6 +158,7 @@ class Bridge(WorkflowBridge):
         self._key_banner_timer.timeout.connect(self._controller.clear_key_refusal)
         self._destination = DestinationCheck(self)
         self._destination.changed.connect(self.automaticExportProblemChanged)
+        self._start_form_checks()
         self._heldReleasePrepared.connect(self._held_release_ready)
 
     def start(self) -> None:
@@ -209,6 +213,7 @@ class Bridge(WorkflowBridge):
                 )
                 self._pending_export = None
         self._remember(state)  # against the previous state, and before the window re-reads
+        self._note_switch_state(state)
         self._state = state
         self._trays.set_rows([_tray_dict(t) for t in state.trays])
         self._sheet.set_rows(sheet_rows(state))
@@ -219,6 +224,7 @@ class Bridge(WorkflowBridge):
         self.changed.emit()
         if replaced:
             self.batchReplaced.emit()
+        self._run_scan_token(state)
 
     def _remember(self, state: AppState) -> None:
         """Save what is new in ``state``: batches that attached and a committed filing layout."""
@@ -290,6 +296,8 @@ class Bridge(WorkflowBridge):
     section = _p(str, changed, lambda s, _: s.section)
     sectionSize = _p(int, changed, lambda s, _: s.section_size)  # noqa: N815
     canFinishBox = _p(bool, changed, lambda s, _: s.can_finish_box)  # noqa: N815
+    canQueueSection = _p(bool, changed, lambda s, _: s.can_queue_section)  # noqa: N815
+    queuedLayout = _p(str, changed, lambda s, _: s.queued_layout)  # noqa: N815
     scannerText = _p(str, changed, lambda s, _: s.scanner_text)  # noqa: N815
     holderLatchText = _p(str, changed, lambda s, _: s.holder_latch_text)  # noqa: N815
     holderLatchWarning = _p(bool, changed, lambda s, _: s.holder_latch_warning)  # noqa: N815
@@ -309,6 +317,7 @@ class Bridge(WorkflowBridge):
     scannerStatus = _p(str, changed, lambda s, _: s.scanner.value)  # noqa: N815
     scanPending = _p(bool, changed, lambda s, _: s.scan_pending)  # noqa: N815
     selectedTray = _p(int, changed, lambda s, _: -1 if s.selected is None else s.selected)  # noqa: N815
+    followRevision = _p(int, changed, lambda s, _: s.follow_revision)  # noqa: N815
     hasBanner = _p(bool, changed, lambda s, _: s.banner is not None)  # noqa: N815
     bannerMessage = _p(str, changed, lambda s, _: s.banner.message if s.banner else "")  # noqa: N815
     bannerDetail = _p(str, changed, lambda s, _: s.banner.detail if s.banner else "")  # noqa: N815
@@ -359,22 +368,12 @@ class Bridge(WorkflowBridge):
         bool, changed, lambda s, _: bool(s.free_space and s.free_space.freed is not None)
     )
     freeSpaceText = _p(str, changed, lambda s, _: _free_text(s))  # noqa: N815
-    lastExportFolder = _p(  # noqa: N815
-        str, changed, lambda _s, b: export_defaults(b._prefs).folder
-    )
     lastExportFormat = _p(  # noqa: N815
         str, changed, lambda _s, b: export_defaults(b._prefs).format
     )
     lastExportJpegSize = _p(  # noqa: N815
         str, changed, lambda _s, b: export_defaults(b._prefs).jpeg_size
     )
-    lastCollection = _p(str, changed, lambda _s, b: layout_defaults(b._prefs).collection)  # noqa: N815
-    lastAlbum = _p(str, changed, lambda _s, b: layout_defaults(b._prefs).album)  # noqa: N815
-    lastSection = _p(str, changed, lambda _s, b: layout_defaults(b._prefs).section)  # noqa: N815
-    lastSectionSize = _p(  # noqa: N815
-        int, changed, lambda _s, b: layout_defaults(b._prefs).section_size
-    )
-    nextBox = _p(int, changed, lambda _s, b: layout_defaults(b._prefs).next_box)  # noqa: N815
     recentBatches = _p(  # noqa: N815
         "QVariantList",
         changed,
@@ -392,16 +391,23 @@ class Bridge(WorkflowBridge):
 
     @Slot(bool)
     def finishBox(self, next_box: bool) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.finish_box(next_box)
 
+    @Slot()
+    def cancelQueuedLayout(self) -> None:  # noqa: N802
+        self._controller.cancel_queued_layout()
+
     @Slot(str, bool)
     def openBatch(self, path: str, readonly: bool) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._pending.clear()
         self._controller.open_batch(Path(path), readonly=readonly)
 
     @Slot()
     def openLastReadonly(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         if self._state.locked_dir is not None:
             self.openBatch(str(self._state.locked_dir), True)
 
@@ -412,6 +418,7 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def closeBatch(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.close_batch()
 
@@ -428,6 +435,7 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def scan(self) -> None:
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.scan()
 
@@ -441,6 +449,7 @@ class Bridge(WorkflowBridge):
 
     @Slot(int)
     def rescan(self, number: int) -> None:
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.rescan(number)
 
@@ -450,10 +459,12 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def ejectHolder(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._controller.eject_holder()
 
     @Slot()
     def firstLoad(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._controller.first_load()
 
     @Slot()
@@ -466,11 +477,13 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def loadNextHolder(self) -> None:  # noqa: N802
+        self._drop_scan_intent()
         self._controller.load_next_holder()
 
     @Slot()
     def loadAndScan(self) -> None:  # noqa: N802
         """The owner's "holder seated and latched": load it, wait for READY, scan it."""
+        self._drop_scan_intent()
         self._flush_now()
         self._controller.load_and_scan()
 
@@ -642,6 +655,12 @@ class Bridge(WorkflowBridge):
             self._controller.clear_key_refusal()
         return verdict.allowed
 
+    @Slot(str)
+    def refuseKey(self, reason: str) -> None:  # noqa: N802
+        """A key the window itself refused (Enter on a focused button): shown like a key refusal."""
+        self._controller.show_key_refusal(reason)
+        self._key_banner_timer.start()
+
     @Slot()
     def dismissBanner(self) -> None:  # noqa: N802
         self._controller.dismiss_banner()
@@ -658,8 +677,10 @@ class Bridge(WorkflowBridge):
 
     @Slot()
     def shutdown(self) -> None:
+        self._drop_scan_intent()
         self._timer.stop()
         self._destination.close()
+        self._close_form_checks()
         self._flush_now()
         self._controller.shutdown()
 

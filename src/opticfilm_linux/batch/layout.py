@@ -45,38 +45,94 @@ def location_is_active(manifest: BatchManifest, tray: TrayRecord) -> bool:
     )
 
 
-def advance_section(store: BatchStore, *, next_box: bool) -> None:
-    """Close the current section atomically; every subsequent scan starts a new tray."""
+NO_COLLECTION = "This batch has no collection; create a collection batch first."
+LAST_SECTION = "This is the last section; choose Finish box to start another box."
+
+
+def next_place(box: int, section: str, *, next_box: bool) -> tuple[int, str]:
+    """The box and section after ``box``/``section``; the last section has no next one."""
+    numeric = section.isdigit()
+    if next_box:
+        return box + 1, "01" if numeric else "a"
+    if section in ("f", "99"):
+        raise BatchError(LAST_SECTION)
+    return box, f"{int(section) + 1:02d}" if numeric else chr(ord(section) + 1)
+
+
+def advance_section(store: BatchStore, *, next_box: bool, for_next_holder: bool = False) -> None:
+    """Close the current section atomically; every subsequent scan starts a new tray. A change
+    queued for the next holder is consumed in the same write.
+
+    ``for_next_holder``: a change queued during work, applied as the next holder's scan is pressed.
+    Earlier holders still being repaired keep their own place and carry on; a scan still running,
+    or a re-scan not yet back, still refuses it.
+    """
 
     def change(manifest: BatchManifest) -> BatchManifest:
-        if not manifest.collection:
-            raise BatchError("This batch has no collection; create a collection batch first.")
-        if any(
-            t.stage in (TrayStage.SCANNING, TrayStage.SCANNED, TrayStage.ENHANCING)
-            for t in manifest.trays
-        ):
-            raise BatchError(
-                "Wait for scanning and enhancement to finish before closing a section."
-            )
-        if stranded := [t.number for t in manifest.trays if t.before_rescan is not None]:
-            raise BatchError(
-                f"Tray {stranded[0]} has not returned to its earlier scan yet; close and reopen "
-                "the batch before closing the section."
-            )
-        for tray in manifest.trays:
-            if location_is_active(manifest, tray) and unusable_rescan(
-                store.tray_dir(tray.number), tray
-            ):
-                raise BatchError(
-                    f"The re-scan of tray {tray.number} was saved but could not be processed; "
-                    "re-scan it before closing the section."
-                )
-        numeric = manifest.section.isdigit()
-        if next_box:
-            return replace(manifest, box=manifest.box + 1, section="01" if numeric else "a")
-        if manifest.section in ("f", "99"):
-            raise BatchError("This is the last section; choose Finish box to start another box.")
-        section = f"{int(manifest.section) + 1:02d}" if numeric else chr(ord(manifest.section) + 1)
-        return replace(manifest, section=section)
+        box, section = _checked_change(store, manifest, next_box, for_next_holder)
+        return replace(manifest, box=box, section=section, queued_layout="")
 
     store.update(change)
+
+
+def section_change_refusal(
+    store: BatchStore, manifest: BatchManifest, next_box: bool
+) -> str | None:
+    """Why a change queued for the next holder could not be applied to ``manifest`` now; reads
+    tray folders, writes nothing. Load & scan asks before it moves the holder."""
+    try:
+        _checked_change(store, manifest, next_box, for_next_holder=True)
+    except BatchError as error:
+        return str(error)
+    return None
+
+
+def store_queued_change(store: BatchStore, next_box: bool | None) -> None:
+    """Keep the queued change (``None``: none) in the batch file, so a close or quit keeps it."""
+    value = "" if next_box is None else QUEUED_FIELD[next_box]
+    store.update(lambda manifest: replace(manifest, queued_layout=value))
+
+
+def queued_change(manifest: BatchManifest) -> bool | None:
+    """The ``next_box`` of the change kept in ``manifest``; ``None`` if none is queued."""
+    return {"box": True, "section": False}.get(manifest.queued_layout)
+
+
+QUEUED_FIELD = {True: "box", False: "section"}
+
+
+def _checked_change(
+    store: BatchStore, manifest: BatchManifest, next_box: bool, for_next_holder: bool
+) -> tuple[int, str]:
+    """The box and section the change leads to; ``BatchError`` if it may not happen now."""
+    if not manifest.collection:
+        raise BatchError(NO_COLLECTION)
+    working = (TrayStage.SCANNING,) if for_next_holder else _WORKING
+    if any(t.stage in working for t in manifest.trays):
+        raise BatchError("Wait for scanning and enhancement to finish before closing a section.")
+    _check_rescans(store, manifest, for_next_holder)
+    return next_place(manifest.box, manifest.section, next_box=next_box)
+
+
+_WORKING = (TrayStage.SCANNING, TrayStage.SCANNED, TrayStage.ENHANCING)
+
+
+def _check_rescans(store: BatchStore, manifest: BatchManifest, for_next_holder: bool) -> None:
+    if stranded := [t for t in manifest.trays if t.before_rescan is not None]:
+        if for_next_holder and stranded[0].stage in _WORKING:
+            raise BatchError(
+                f"Wait for the re-scan of tray {stranded[0].number} to finish; the next holder "
+                "then goes to the new section."
+            )
+        raise BatchError(
+            f"Tray {stranded[0].number} has not returned to its earlier scan yet; close and reopen "
+            "the batch before closing the section."
+        )
+    for tray in manifest.trays:
+        if location_is_active(manifest, tray) and unusable_rescan(
+            store.tray_dir(tray.number), tray
+        ):
+            raise BatchError(
+                f"The re-scan of tray {tray.number} was saved but could not be processed; "
+                "re-scan it before closing the section."
+            )
