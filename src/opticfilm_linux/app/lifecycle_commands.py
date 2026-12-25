@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from opticfilm_linux.app import quick_batch
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
 from opticfilm_linux.app.prefs import remember_writable
@@ -75,8 +76,16 @@ class LifecycleCommands:
         section_size: int = 140,
         description: str = "",
         base: BatchDefaults | None = None,
+        library: Path | None = None,
     ) -> int:
+        """``library``: the quick path's base directory, checked again now, on the worker: the
+        drive may have gone or the folder become a link since the form looked."""
+
         def job() -> None:
+            if library is not None:
+                problem = quick_batch.place_problem(library, directory.parent, directory.name)
+                if problem:
+                    raise BatchError(problem)
             when, description_text = _checked(date, description, directory, export_dir, auto_export)
             layout = dict(
                 collection=collection, box=box, section=section, section_size=section_size

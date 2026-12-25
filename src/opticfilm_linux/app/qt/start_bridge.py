@@ -264,6 +264,7 @@ class StartBridge(QuickBridge):
             section_size=section_size,
             description=description,
             base=self._switch_base(),
+            library=self._remembered()[0] if folder_name else None,
         )
         self._create_started(ticket)
 

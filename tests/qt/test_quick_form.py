@@ -19,6 +19,7 @@ from PySide6.QtTest import QTest
 from switch_rig import Form, Rig, saved, url
 
 from opticfilm_linux.app import quick_batch
+from opticfilm_linux.app.prefs import LAST_ALBUM_KEY, LAST_BOX_KEY
 from opticfilm_linux.scanner.base import ScannerStatus
 
 qapp = smoke.qapp
@@ -26,12 +27,18 @@ DESCRIPTION = "Summer 1974, Lake Como, Anna and Peter"
 FOLDER = "summer-74-lake-como+anna+peter"
 
 
+@pytest.fixture(autouse=True)
+def _pytest_folders_count_as_kept(monkeypatch):
+    """pytest's folders are under /tmp, which the real check refuses for working scans."""
+    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", ())
+
+
 @pytest.fixture
 def make(qapp, sweep600_dir, tmp_path):
     rigs = []
 
-    def build(base=None, work=None, *, box_folders=False, status=ScannerStatus.READY):
-        prefs = smoke.manual_export_prefs()
+    def build(base=None, work=None, *, box_folders=False, status=ScannerStatus.READY, prefs=None):
+        prefs = prefs or smoke.manual_export_prefs()
         if base is not None:
             quick_batch.remember_places(prefs, base, work, box_folders=box_folders)
         rigs.append(Rig(sweep600_dir, prefs))
@@ -273,3 +280,59 @@ def test_screenshots(make, base, tmp_path):
         assert not image.isNull(), name
         if out:
             image.save(str(Path(out) / f"quick-form-{name}.png"))
+
+
+# --- review of #181 ---
+
+
+def test_hidden_fields_never_carry_an_earlier_batchs_values(make, base, tmp_path):
+    prefs = smoke.manual_export_prefs()
+    prefs.set(LAST_ALBUM_KEY, "Old album")
+    prefs.set(LAST_BOX_KEY, "7")
+    rig = make(base, tmp_path / "scans", prefs=prefs)
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    click(form)
+    rig.wait(lambda: rig.bridge.hasBatch)
+    manifest = saved(tmp_path / "scans" / FOLDER)
+    assert manifest.get("album", "") == "" and manifest.get("box", 1) == 1
+
+
+def test_a_missing_base_blocks_create_with_a_plain_message(make, tmp_path):
+    gone = tmp_path / "drive" / "slides"  # the drive is unplugged
+    rig = make(gone, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: "is not there" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_a_base_gone_after_the_check_is_refused_at_create(make, base, tmp_path):
+    rig = make(base, tmp_path / "scans")
+    form = describe(rig)
+    rig.wait(lambda: form.get("createBatch", "enabled") is True)
+    base.rename(tmp_path / "unplugged")
+    click(form)
+    rig.wait(lambda: "is not there" in rig.bridge.bannerMessage)
+    assert not (tmp_path / "scans" / FOLDER).exists() and rig.scans == 0
+
+
+def test_spaces_around_the_name_find_the_existing_folder(make, base):
+    (base / FOLDER).mkdir()
+    (base / FOLDER / "0001.jpg").write_bytes(b"x")
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    form.set("newBatchName", f"  {FOLDER} ")
+    rig.wait(lambda: "holds 1 file" in form.get("newBatchFolderNote"))
+    assert form.get("newBatchExportPath") == str(base / FOLDER)
+
+
+def test_describing_first_and_choosing_the_base_after_fills_everything(make, base):
+    rig = make()
+    form = describe(rig)
+    rig.bridge.rememberPlaces(url(base), "", False)
+    rig.wait(lambda: form.get("newBatchName") == FOLDER)
+    assert form.get("newBatchDescription") == DESCRIPTION
+    assert form.get("newBatchYear") == "1974"
+    rig.wait(lambda: form.find("newBatchKnow").property("activeFocus") is True)

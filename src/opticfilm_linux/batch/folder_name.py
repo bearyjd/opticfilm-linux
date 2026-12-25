@@ -2,67 +2,61 @@
 
 The owner's convention: the date first, then the topics joined by ``+``, the words of a topic
 joined by ``-``, all lower case: "Summer 1974, Lake Como, Anna and Peter" becomes
-``summer-74-lake-como+anna+peter``.
+``summer-74-lake-como+anna+peter``, and a name already written that way comes back unchanged.
 
-- Date: ``mon-YY`` when one month and one year were typed, ``season-YY`` for a season and a
-  year, the full year when only a year was typed, ``YY-YY`` for two or more years (first and
-  last typed). A month or season without a year stands alone. Nothing is guessed: no date typed
-  means no date prefix, and a bare two-digit number is not a year (only ``'74`` is).
-- Topics: split at commas, semicolons, new lines, "and", "or" and "&". Date words are taken out;
-  a preposition left dangling at either end of a topic ("Bergen in") is dropped.
-- Only letters and digits survive inside a word, so no separator, dot or control character can
-  reach the folder name. Letters outside ASCII are kept.
+- Date: read once, by ``guess.read_text``, the same reading that fills the form's date, so the
+  folder and the saved date always agree. ``mon-YY`` for a year and month, ``season-YY`` for a
+  season said next to the year, ``YY-YY`` for a range of years, the full year for a year alone.
+  No date read means no prefix, and then every word stays as typed: when the reading is unsure
+  ("1970s", two years that are not a range), nothing is turned into a date.
+- Topics: split at commas, semicolons, colons, line breaks, "+", "&", "and", "or", and a slash
+  between words. A preposition left dangling at either end of a topic ("Bergen in") is dropped.
+- Words: any character that is not a letter, digit or combining mark separates words
+  ("Smith-Jones", "St.Moritz"), so no separator, dot or control character reaches the name; an
+  apostrophe is dropped ("Grandma's" is ``grandmas``). Letters outside ASCII are kept.
 
 Pure and deterministic, never raises; the result is only a proposal for an editable field.
 """
 
 from __future__ import annotations
 
+import datetime
 import re
 import unicodedata
+from dataclasses import dataclass
+
+from opticfilm_linux.batch.guess import Reading, read_text
+from opticfilm_linux.batch.metadata import EstimatedDate
 
 MAX_FOLDER = 64
 MAX_BYTES = 200
 
-MONTHS = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4,
-    "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7, "aug": 8, "august": 8,
-    "sep": 9, "sept": 9, "september": 9, "oct": 10, "october": 10, "nov": 11, "november": 11,
-    "dec": 12, "december": 12,
-}  # fmt: skip
 MONTH_LABELS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-SEASONS = {
-    "spring": "spring",
-    "summer": "summer",
-    "fall": "fall",
-    "autumn": "fall",
-    "winter": "winter",
-}
+_SEASON_LABELS = {"autumn": "fall"}
 _DANGLING = frozenset("in at on of from during around circa ca and or the".split())
-_TOPIC_BREAK = re.compile(r"[,;\n\r&]|\band\b|\bor\b", re.IGNORECASE)
-_YEAR = re.compile(r"^(?:(19|20)(\d\d)|['’](\d\d))$")
+_TOPIC_BREAK = re.compile(r"[,;:+&\n\r]|(?<!\d)/|/(?!\d)|\band\b|\bor\b", re.IGNORECASE)
+_APOSTROPHES = "'’"
+
+
+@dataclass(frozen=True)
+class FolderReading:
+    name: str  # the proposed folder name, "" when nothing usable was typed
+    date: EstimatedDate | None  # the date the form saves, from the same reading
 
 
 def _words(topic: str) -> list[str]:
-    cleaned = []
-    for raw in topic.split():
-        word = "".join(ch for ch in unicodedata.normalize("NFC", raw) if ch.isalnum() or ch in "'’")
-        if word:
-            cleaned.append(word)
-    return cleaned
-
-
-def _year(word: str) -> int | None:
-    match = _YEAR.match(word)
-    if match is None:
-        return None
-    if match.group(3) is not None:
-        return 1900 + int(match.group(3))  # '74: the owner's slides are from the last century
-    return int(match.group(1) + match.group(2))
-
-
-def _plain(word: str) -> str:
-    return "".join(ch for ch in word.lower() if ch.isalnum())
+    words, current = [], []
+    for ch in topic:
+        if ch in _APOSTROPHES:
+            continue
+        if unicodedata.category(ch)[0] in "LNM":
+            current.append(ch)
+        elif current:
+            words.append("".join(current).lower())
+            current = []
+    if current:
+        words.append("".join(current).lower())
+    return words
 
 
 def _strip_dangling(words: list[str]) -> list[str]:
@@ -73,20 +67,19 @@ def _strip_dangling(words: list[str]) -> list[str]:
     return words
 
 
-def _prefix(years: list[int], months: list[int], seasons: list[str]) -> str:
-    distinct_years = sorted(set(years))
-    distinct_months = sorted(set(months))
-    short = [f"{y % 100:02d}" for y in distinct_years]
-    if len(distinct_years) > 1:
-        return f"{short[0]}-{short[-1]}"
-    when = ""
-    if len(distinct_months) == 1:
-        when = MONTH_LABELS[distinct_months[0] - 1]
-    elif not distinct_months and len(set(seasons)) == 1:
-        when = seasons[0]
-    if distinct_years:
-        return f"{when}-{short[0]}" if when else str(distinct_years[0])
-    return when
+def _prefix(reading: Reading) -> str:
+    date = reading.guess.date
+    if date is None:
+        return ""
+    if reading.years is not None:
+        first, last = reading.years
+        return f"{first % 100:02d}-{last % 100:02d}"
+    short = f"{date.year % 100:02d}"
+    if date.month is not None:
+        return f"{MONTH_LABELS[date.month - 1]}-{short}"
+    if reading.season:
+        return f"{_SEASON_LABELS.get(reading.season, reading.season)}-{short}"
+    return str(date.year)
 
 
 def _fits(name: str) -> bool:
@@ -103,34 +96,19 @@ def _cap(name: str) -> str:
     return (head[:cut] if cut > 0 else head).rstrip("+-")
 
 
-def folder_name(text: str) -> str:
-    """The proposed folder name for ``text``, or "" when nothing usable was typed."""
-    if not isinstance(text, str):
-        return ""
-    years: list[int] = []
-    months: list[int] = []
-    seasons: list[str] = []
-    topics: list[list[str]] = []
-    for part in _TOPIC_BREAK.split(text):
-        kept: list[str] = []
-        for word in _words(part):
-            year = _year(word)
-            lower = _plain(word)
-            if year is not None:
-                years.append(year)
-            elif lower in MONTHS:
-                months.append(MONTHS[lower])
-                kept.append(lower)  # put back below if it does not go in the prefix
-            elif lower in SEASONS:
-                seasons.append(SEASONS[lower])
-            elif lower:
-                kept.append(lower)
-        topics.append(kept)
-    month_in_prefix = len(set(months)) == 1 and len(set(years)) <= 1
-    if month_in_prefix:
-        topics = [[w for w in t if w not in MONTHS] for t in topics]
-    names = ["-".join(words) for t in topics if (words := _strip_dangling(t))]
-    prefix = _prefix(years, months if month_in_prefix else [], seasons)
-    body = "+".join(names)
+def read_folder(text: str, *, this_year: int | None = None) -> FolderReading:
+    """The proposed folder name for ``text`` and the date the form saves, from one reading."""
+    year = this_year if this_year is not None else datetime.date.today().year
+    reading = read_text(text if isinstance(text, str) else "", this_year=year)
+    prefix = _prefix(reading)
+    words_from = reading.rest if prefix else reading.scanned  # unsure: every word as typed
+    plain = unicodedata.normalize("NFKC", words_from)  # "ﬁ" is fi, "①" is 1
+    topics = (_strip_dangling(_words(part)) for part in _TOPIC_BREAK.split(plain))
+    body = "+".join("-".join(words) for words in topics if words)
     name = f"{prefix}-{body}" if prefix and body else prefix or body
-    return _cap(name.lstrip("."))
+    return FolderReading(_cap(unicodedata.normalize("NFC", name).lstrip(".")), reading.guess.date)
+
+
+def folder_name(text: str, *, this_year: int | None = None) -> str:
+    """The proposed folder name for ``text``, or "" when nothing usable was typed."""
+    return read_folder(text, this_year=this_year).name

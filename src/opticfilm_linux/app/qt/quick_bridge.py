@@ -14,7 +14,6 @@ from opticfilm_linux.app.qt.destination import DestinationCheck
 from opticfilm_linux.app.qt.switch_bridge import SwitchBridge
 from opticfilm_linux.batch.folder_name import folder_name
 
-FILE_IN_THE_WAY = "A file with this name"
 # Shown while the folder is being looked at: Create waits, so an existing folder is never used
 # without the owner seeing the note first
 CHECKING = "Checking the folder…"
@@ -63,7 +62,7 @@ class QuickBridge(SwitchBridge):
     )
     collectionFolderBlocks = Property(  # noqa: N815
         bool,
-        lambda self: self._folder_check.problem.startswith((FILE_IN_THE_WAY, CHECKING)),
+        lambda self: quick_batch.blocks(self._folder_check.problem),
         notify=collectionFolderNoteChanged,
     )
 
@@ -100,7 +99,7 @@ class QuickBridge(SwitchBridge):
         return {
             "problem": plan.problem,
             # the collection folder; with box and section folders the window adds box and section
-            "exportPath": str(plan.export_dir / folder if box_folders else plan.export_dir)
+            "exportPath": str(plan.export_dir / plan.folder if box_folders else plan.export_dir)
             if plan.export_dir
             else "",
             "exportUrl": _url(plan.export_dir),
@@ -108,9 +107,11 @@ class QuickBridge(SwitchBridge):
             "batchParentUrl": _url(batch.parent if batch else None),
             "batchFolder": batch.name if batch else "",
             "collection": plan.collection,
+            "folder": plan.folder,  # trimmed and NFC: what every check and folder uses
         }
 
-    @Slot(str, str)
-    def checkCollectionFolder(self, library_url: str, folder: str) -> None:  # noqa: N802
-        """What is already at the collection folder; arrives in ``collectionFolderNote``."""
-        self._folder_check.request(_local(library_url), folder)
+    @Slot(str, str, str)
+    def checkCollectionFolder(self, library_url: str, work_url: str, folder: str) -> None:  # noqa: N802
+        """What is already at the collection folder, or why the base, the folder or the working
+        scans' place cannot be used; arrives in ``collectionFolderNote``."""
+        self._folder_check.request(_local(library_url), folder, _local(work_url))

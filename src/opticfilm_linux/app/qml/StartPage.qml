@@ -33,6 +33,8 @@ Kirigami.ScrollablePage {
     readonly property url libraryFolder: bridge.libraryFolder
     readonly property bool quick: libraryFolder.toString() !== ""
     readonly property bool showAll: !quick || moreOptionsBox.checked
+    // box, section and slots per section are shown, and so sent, on the full form or with box folders
+    readonly property bool filingShown: !quick || boxFoldersBox.checked
     // Where a create would put things; pure, the bridge reads no disk for it. Always a full map:
     // without a base directory every path is "" and the problem says so
     readonly property var plan: bridge.planBatch(libraryFolder.toString(), bridge.workFolder, nameField.text, boxFoldersBox.checked)
@@ -41,14 +43,15 @@ Kirigami.ScrollablePage {
     readonly property string exportTarget: quick ? plan.exportUrl : exportFolder.toString()
     // The base directory and folder name an existing folder was confirmed for; either changing
     // asks again
-    readonly property string folderKey: libraryFolder.toString() + "\n" + nameField.text
+    readonly property string folderKey: libraryFolder.toString() + "\n" + plan.folder
     property string confirmedFolder: ""
     readonly property bool folderExists: quick && bridge.collectionFolderNote.startsWith("This folder already exists")
     readonly property bool quickReady: !quick || (plan.problem === "" && !bridge.collectionFolderBlocks && (!folderExists || confirmedFolder === folderKey))
     // A click may start one scan: on the switch form when the closed batch could scan, and always on
     // the quick path, where the scan follows only once the scanner is ready with a holder loaded
     readonly property bool scanOnCreate: switching ? showsScan : quick
-    readonly property var folderInputs: [libraryFolder.toString(), nameField.text]
+    // the trimmed name the plan uses, so the check looks where the create will write
+    readonly property var folderInputs: [libraryFolder.toString(), bridge.workFolder, plan.folder]
     onFolderInputsChanged: if (quick) bridge.checkCollectionFolder(...folderInputs)
     function shownPath(url) {
         return decodeURIComponent(url.toString().replace("file://", ""));
@@ -130,6 +133,13 @@ Kirigami.ScrollablePage {
             prefilled = true;
     }
     onParentFolderChanged: fillName()
+    // Described first, base directory chosen second: name, description and date follow now, and
+    // the keys stay in the description
+    onQuickChanged: if (formReady && quick) {
+        fillName();
+        followGuess();
+        knowField.forceActiveFocus();
+    }
     // Starts from the previous batch's filing fields, only where a field is still at its default
     function prefillFromLastBatch() {
         if (collectionField.text === "")
@@ -184,7 +194,10 @@ Kirigami.ScrollablePage {
     FolderDialog {
         id: libraryDialog
         title: qsTr("Choose the base directory your collections go in")
-        onAccepted: bridge.rememberPlaces(selectedFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked)
+        onAccepted: {
+            bridge.rememberPlaces(selectedFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked);
+            knowField.forceActiveFocus();
+        }
     }
     FolderDialog {
         id: workDialog
@@ -520,7 +533,7 @@ Kirigami.ScrollablePage {
                 QQC2.SpinBox {
                     id: boxField
                     objectName: "newBatchBox"
-                    visible: !page.quick || boxFoldersBox.checked
+                    visible: page.filingShown
                     Kirigami.FormData.label: qsTr("Box:")
                     from: 1
                     to: 999999
@@ -530,7 +543,7 @@ Kirigami.ScrollablePage {
                 QQC2.TextField {
                     id: sectionField
                     objectName: "newBatchSection"
-                    visible: !page.quick || boxFoldersBox.checked
+                    visible: page.filingShown
                     Kirigami.FormData.label: qsTr("Section:")
                     text: "a"
                     validator: RegularExpressionValidator {
@@ -540,7 +553,7 @@ Kirigami.ScrollablePage {
                 QQC2.SpinBox {
                     id: sectionSizeField
                     objectName: "newBatchSectionSize"
-                    visible: !page.quick || boxFoldersBox.checked
+                    visible: page.filingShown
                     Kirigami.FormData.label: qsTr("Slides per section:")
                     from: 1
                     to: 999
@@ -761,10 +774,11 @@ Kirigami.ScrollablePage {
                             bridge.armSwitchScan();
                         if (page.quick)
                             bridge.rememberPlaces(page.libraryFolder.toString(), bridge.chosenWorkFolder, boxFoldersBox.checked);
+                        // a hidden field sends its default, never a value left from an earlier batch
                         // hidden slot rows do not count: the owner said all slots are loaded alike
                         const slots = slotsBox.checked ? [slot1, slot2, slot3, slot4] : [];
                         const collection = page.quick ? page.plan.collection : collectionField.text;
-                        bridge.newBatch(page.batchParent, nameField.text, albumField.text, page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportTarget, exportFormatBox.currentValue, jpegSizeBox.currentValue, collection, boxField.value, sectionField.text, sectionSizeField.value, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text, page.quick ? page.plan.batchFolder : "");
+                        bridge.newBatch(page.batchParent, nameField.text, page.showAll ? albumField.text : "", page.dateText, dpiBox.currentValue, parseInt(rotationBox.currentText), mirrorBox.checked, slots.map(s => s.rotation), slots.map(s => s.mirrored), page.exportTarget, exportFormatBox.currentValue, jpegSizeBox.currentValue, collection, page.filingShown ? boxField.value : 1, page.filingShown ? sectionField.text : "a", page.filingShown ? sectionSizeField.value : 140, autoExportSwitch.checked, keepRawBox.checked, descriptionField.text, page.quick ? page.plan.batchFolder : "");
                     }
                 }
                 PillButton {

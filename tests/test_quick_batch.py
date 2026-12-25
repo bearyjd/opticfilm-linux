@@ -3,6 +3,7 @@
 Exported JPEGs go straight into ``<base>/<folder>/``. The working scans (raw sweeps and
 batch.json) go to a separate remembered place, never into the library."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -13,10 +14,25 @@ from opticfilm_linux.app.quick_batch import (
     collection_folder_note,
     default_work_folder,
     folder_problem,
+    place_problem,
     plan_batch,
     remember_places,
     remembered_places,
 )
+
+CLEARED = quick_batch.CLEARED_AT_RESTART
+
+
+@pytest.fixture(autouse=True)
+def _pytest_folders_count_as_kept(monkeypatch):
+    """pytest's folders are under /tmp, which the real check refuses for working scans."""
+    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", ())
+
+
+def _library(tmp_path):
+    base = tmp_path / "library"
+    base.mkdir()
+    return base
 
 
 def test_exports_go_straight_into_the_collection_folder(tmp_path):
@@ -97,7 +113,7 @@ def test_places_are_remembered(tmp_path):
 
 
 def test_a_new_folder_has_no_note(tmp_path):
-    assert collection_folder_note(tmp_path / "library", "jul-81-bergen") == ""
+    assert collection_folder_note(_library(tmp_path), "jul-81-bergen") == ""
 
 
 def test_an_existing_folder_says_how_many_files_it_holds(tmp_path):
@@ -164,3 +180,108 @@ def test_a_decomposed_name_is_checked_and_filed_under_one_spelling(tmp_path):
     assert plan.export_dir == tmp_path / composed
     plan = plan_batch(tmp_path, tmp_path.parent / "w", decomposed, box_folders=True)
     assert plan.collection == composed
+
+
+# --- review of #181: the disk is checked before Create and again at create ---
+
+
+def test_surrounding_spaces_are_trimmed_once_for_every_use(tmp_path):
+    base = _library(tmp_path)
+    (base / "rome-72").mkdir()
+    (base / "rome-72" / "1.jpg").write_bytes(b"x")
+    plan = plan_batch(base, None, "  rome-72 ", box_folders=False)
+    assert plan.folder == "rome-72" and plan.export_dir == base / "rome-72"
+    assert plan.batch_dir.name == "rome-72"
+    assert "holds 1 file" in collection_folder_note(base, "  rome-72 ")
+
+
+def test_a_missing_base_blocks_create_and_says_so(tmp_path):
+    mount = tmp_path / "drive"
+    mount.mkdir()  # the empty mount point an unplugged drive leaves behind
+    base = mount / "slides"
+    note = collection_folder_note(base, "rome-72")
+    assert note == place_problem(base, None, "rome-72")
+    assert "is not there" in note and str(base) in note
+    assert quick_batch.blocks(note)
+
+
+def test_a_folder_of_box_folders_counts_its_pictures(tmp_path):
+    base = _library(tmp_path)
+    inner = base / "rome-72" / "box-1" / "a"
+    inner.mkdir(parents=True)
+    for n in range(3):
+        (inner / f"{n:03d}.jpg").write_bytes(b"x")
+    note = collection_folder_note(base, "rome-72")
+    assert "3 pictures in its folders" in note and not quick_batch.blocks(note)
+
+
+def test_a_huge_folder_is_counted_only_so_far(tmp_path, monkeypatch):
+    base = _library(tmp_path)
+    inner = base / "rome-72" / "box-1"
+    inner.mkdir(parents=True)
+    for n in range(5):
+        (inner / f"{n}.jpg").write_bytes(b"x")
+    monkeypatch.setattr(quick_batch, "MAX_LOOKED_AT", 3)
+    assert "more than" in collection_folder_note(base, "rome-72")
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root reads every folder")
+def test_an_unreadable_folder_never_looks_like_nothing_there(tmp_path):
+    base = _library(tmp_path)
+    folder = base / "rome-72"
+    folder.mkdir()
+    folder.chmod(0o300)
+    try:
+        note = collection_folder_note(base, "rome-72")
+    finally:
+        folder.chmod(0o700)
+    assert "cannot be read" in note and quick_batch.blocks(note)
+
+
+def test_a_decomposed_twin_on_disk_is_noticed(tmp_path):
+    base = _library(tmp_path)
+    (base / "a\u030arhus").mkdir()  # a folder another program named in decomposed form
+    note = collection_folder_note(base, "\u00e5rhus")
+    assert "different" in note and quick_batch.blocks(note)
+
+
+def test_a_linked_collection_folder_is_refused(tmp_path):
+    base = _library(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (base / "rome-72").symlink_to(tmp_path / "elsewhere")
+    note = collection_folder_note(base, "rome-72")
+    assert "link" in note and quick_batch.blocks(note)
+
+
+def test_working_scans_reached_through_a_link_into_the_library_are_refused(tmp_path):
+    base = _library(tmp_path)
+    (base / "w").mkdir()
+    (tmp_path / "scans").symlink_to(base / "w")
+    assert place_problem(base, tmp_path / "scans", "rome") == quick_batch.INSIDE_LIBRARY
+
+
+def test_working_scans_on_a_place_cleared_at_restart_are_refused(tmp_path, monkeypatch):
+    base = _library(tmp_path)
+    monkeypatch.setattr(quick_batch, "CLEARED_AT_RESTART", (str(tmp_path / "run"),))
+    problem = place_problem(base, tmp_path / "run" / "media" / "me" / "USB-working-scans", "x")
+    assert "cleared at restart" in problem and "Working scans in" in problem
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")
+def test_working_scans_where_nothing_can_be_written_are_refused(tmp_path):
+    base = _library(tmp_path)
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        problem = place_problem(base, locked / "scans", "x")
+    finally:
+        locked.chmod(0o700)
+    assert "cannot be written" in problem and "Working scans in" in problem
+
+
+def test_an_existing_folder_note_asks_but_does_not_block(tmp_path):
+    base = _library(tmp_path)
+    (base / "rome-72").mkdir()
+    assert not quick_batch.blocks(collection_folder_note(base, "rome-72"))
+    assert not quick_batch.blocks("")
