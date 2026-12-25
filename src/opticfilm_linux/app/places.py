@@ -12,14 +12,13 @@ from pathlib import Path
 
 # File systems whose files are gone after a restart (or with the container or sandbox)
 LOST_AT_RESTART = ("tmpfs", "ramfs", "overlay")
+MOUNTS = Path("/proc/self/mounts")
 
 
 def mounts() -> str:
-    """This process's mount table, or "" when it cannot be read (then nothing is judged)."""
-    try:
-        return Path("/proc/self/mounts").read_text()
-    except OSError:
-        return ""
+    """This process's mount table. Read as bytes and decoded like file names, so a mount point
+    in another encoding stays one entry; OSError when it cannot be read (the caller says so)."""
+    return os.fsdecode(MOUNTS.read_bytes())
 
 
 def _unescape(field: str) -> str:
@@ -41,8 +40,8 @@ def filesystem(path: Path | str, mounts_text: str) -> tuple[Path, str] | None:
     above it); None when the table names none."""
     where = _nearest_existing(Path(path))
     best: tuple[Path, str] | None = None
-    for line in mounts_text.splitlines():
-        fields = line.split()
+    for line in mounts_text.split("\n"):  # only these two separate: a drive's name may hold
+        fields = [field for field in line.split(" ") if field]  # U+00A0, U+2028 or a form feed
         if len(fields) < 3:
             continue
         point = Path(_unescape(fields[1]))
@@ -55,7 +54,7 @@ def filesystem(path: Path | str, mounts_text: str) -> tuple[Path, str] | None:
 
 def lost_at_restart(path: Path | str, mounts_text: str | None = None) -> str:
     """Why files at ``path`` would not survive a restart, in plain words; "" when they would, or
-    when the mount table cannot tell."""
+    when the table names no mount for it. OSError when the table cannot be read."""
     found = filesystem(path, mounts() if mounts_text is None else mounts_text)
     if found is None or found[1] not in LOST_AT_RESTART:
         return ""

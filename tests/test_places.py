@@ -6,6 +6,8 @@ home folder that was not granted is such a layer; a folder chosen through the do
 (/run/user/<uid>/doc/...) is kept by the portal.
 """
 
+import os
+
 import pytest
 
 from opticfilm_linux.app import places
@@ -71,3 +73,31 @@ def test_the_nearest_existing_folder_is_judged_through_links(tmp_path):
     (tmp_path / "link").symlink_to(real)
     table = f"tmpfs {real} tmpfs rw 0 0"
     assert places.lost_at_restart(tmp_path / "link" / "not" / "yet", table) != ""
+
+
+def test_a_mount_point_that_is_not_utf8_does_not_break_the_check(tmp_path, monkeypatch):
+    """The table is read as bytes: one drive named in another encoding cannot stop Create."""
+    (tmp_path / "mem").mkdir()
+    table = b"/dev/sdc1 /media/caf\xe9 vfat rw 0 0\ntmpfs " + os.fsencode(tmp_path / "mem")
+    table += b" tmpfs rw 0 0\n"
+    source = tmp_path / "mounts"
+    source.write_bytes(table)
+    monkeypatch.setattr(places, "MOUNTS", source)
+    assert "tmpfs" in places.lost_at_restart(tmp_path / "mem" / "scans")
+
+
+@pytest.mark.parametrize("odd", ["\u00a0", "\u2028", "\u0085", "\x0c"])
+def test_drive_names_with_unusual_spaces_or_breaks_are_one_mount_point(tmp_path, odd):
+    """Only a newline ends an entry and only a space ends a field: a drive's name may hold a
+    no-break space or a line separator."""
+    drive = tmp_path / f"run/media/me/Slide{odd}Drive"
+    drive.mkdir(parents=True)
+    table = f"tmpfs {tmp_path / 'run'} tmpfs rw 0 0\n/dev/sdb1 {drive} vfat rw 0 0\n"
+    assert places.lost_at_restart(drive / "scans", table) == ""
+
+
+def test_a_mount_table_that_cannot_be_read_is_an_error(tmp_path, monkeypatch):
+    """Nothing is judged from a missing table: the caller is told, never given a silent yes."""
+    monkeypatch.setattr(places, "MOUNTS", tmp_path / "no-such-table")
+    with pytest.raises(OSError):
+        places.lost_at_restart(tmp_path)

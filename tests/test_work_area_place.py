@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from opticfilm_linux.app import work_area
+from opticfilm_linux.app import places, work_area
+
+REAL_PLACE_PROBLEM = work_area.place_problem  # before conftest replaces it for each test
 
 HOME = Path("/home/someone")
 MOUNTS = (
@@ -105,3 +107,14 @@ def test_a_home_reached_through_a_link_is_still_recognised(tmp_path, monkeypatch
     (tmp_path / "home").symlink_to(real)
     reason = work_area.unsafe_reason(real / ".cache" / "w", {}, tmp_path / "home", "")
     assert "cache folder" in reason
+
+
+def test_a_drive_list_that_cannot_be_read_refuses_the_place_with_a_reason(tmp_path, monkeypatch):
+    """Create, the work area's size and a new batch's folder all refuse it: never a silent yes."""
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "/proc/self/mounts")
+
+    monkeypatch.setattr(places, "mounts", unreadable)
+    reason = REAL_PLACE_PROBLEM(tmp_path)
+    assert "could not be checked" in reason and "Permission denied" in reason

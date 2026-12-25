@@ -55,8 +55,16 @@ def unsafe_reason(path: Path, env: Mapping[str, str], home: Path, mounts_text: s
 
 
 def place_problem(path: Path) -> str:
-    """``unsafe_reason`` for this machine: reads the mount table, so call it on a worker."""
-    return unsafe_reason(path, os.environ, Path.home(), places.mounts())
+    """``unsafe_reason`` for this machine: reads the mount table, so call it on a worker. A
+    table that cannot be read is a reason too: never a silent yes."""
+    try:
+        mounts_text = places.mounts()
+    except OSError as exc:
+        return (
+            f"{path}: whether files there survive a restart could not be checked, because the "
+            f"list of drives cannot be read ({exc.strerror or exc})."
+        )
+    return unsafe_reason(path, os.environ, Path.home(), mounts_text)
 
 
 def app_work_root() -> Path:

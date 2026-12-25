@@ -20,6 +20,9 @@ from opticfilm_linux.app.quick_batch import (
 )
 
 
+REAL_PLACE_PROBLEM = work_area.place_problem  # before conftest replaces it for each test
+
+
 @pytest.fixture(autouse=True)
 def _work_area_beside_the_test_folder(monkeypatch, tmp_path_factory):
     """Several tests use the test's own folder as the base; the app's work area (conftest puts it
@@ -279,6 +282,21 @@ def test_a_work_area_lost_at_restart_is_refused(tmp_path, monkeypatch):
     problem = place_problem(base, tmp_path / "scans", "x")
     assert "app's work area" in problem and "kept in memory" in problem
     assert quick_batch.blocks(problem)
+
+
+def test_an_unreadable_mount_table_keeps_create_off_with_a_reason(tmp_path, monkeypatch):
+    """A check that cannot be made says so and blocks; it never lets Create through silently."""
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "/proc/self/mounts")
+
+    monkeypatch.setattr(places, "mounts", unreadable)
+    monkeypatch.setattr(work_area, "place_problem", REAL_PLACE_PROBLEM)  # conftest stubs it
+    base = _library(tmp_path)
+    problem = place_problem(base, tmp_path / "scans", "rome")
+    assert "could not be checked" in problem and "Permission denied" in problem
+    assert quick_batch.blocks(problem)
+    assert collection_folder_note(base, "rome", tmp_path / "scans") == problem
 
 
 @pytest.mark.skipif(os.getuid() == 0, reason="root writes everywhere")

@@ -18,11 +18,12 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from switch_rig import Form, Rig, saved, url
 
-from opticfilm_linux.app import places, quick_batch
+from opticfilm_linux.app import places, quick_batch, work_area
 from opticfilm_linux.app.prefs import LAST_ALBUM_KEY, LAST_BOX_KEY
 from opticfilm_linux.scanner.base import ScannerStatus
 
 qapp = smoke.qapp
+REAL_PLACE_PROBLEM = work_area.place_problem  # before conftest replaces it for each test
 DESCRIPTION = "Summer 1974, Lake Como, Anna and Peter"
 FOLDER = "summer-74-lake-como+anna+peter"
 
@@ -177,6 +178,33 @@ def test_a_file_in_the_way_blocks_the_create(make, base):
     form = describe(rig)
     rig.wait(lambda: form.get("newBatchFolderNote").startswith("A file with this name"))
     assert form.get("newBatchUseExisting", "visible") is False
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_an_unreadable_drive_list_blocks_create_and_says_so(make, base, monkeypatch):
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "/proc/self/mounts")
+
+    monkeypatch.setattr(places, "mounts", unreadable)
+    monkeypatch.setattr(work_area, "place_problem", REAL_PLACE_PROBLEM)  # conftest stubs it
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: "could not be checked" in form.get("newBatchFolderNote"))
+    rig.settle(0.2)
+    assert form.get("createBatch", "enabled") is False
+
+
+def test_a_folder_check_that_fails_outright_blocks_create_and_says_so(make, base, monkeypatch):
+    """Whatever goes wrong in the check, Create stays off with a reason: never a silent yes."""
+
+    def broken(*_inputs):
+        raise RuntimeError("the check fell over")
+
+    monkeypatch.setattr(quick_batch, "collection_folder_note", broken)
+    rig = make(base)
+    form = describe(rig)
+    rig.wait(lambda: "the check fell over" in form.get("newBatchFolderNote"))
     rig.settle(0.2)
     assert form.get("createBatch", "enabled") is False
 
