@@ -421,6 +421,23 @@ def test_a_refused_key_shows_a_banner_and_runs_nothing(tray, monkeypatch, name):
     assert bridge._controller._banner.message
 
 
+def test_l_on_a_scanner_just_switched_on_says_use_first_load(tray, monkeypatch):
+    bridge, root, _calls, _warnings = tray
+    log = _record(bridge, monkeypatch)
+    _force(
+        bridge,
+        scanner=ScannerStatus.NOT_READY,
+        can_load_next=False,
+        can_first_load=True,
+        scanner_cold=True,
+        readonly=False,
+    )
+    _press(root, "load")
+    _wait(bridge, lambda: bridge._controller._banner is not None, label="refusal banner")
+    assert log == []
+    assert bridge._controller._banner.message == "The scanner was just switched on: use First load"
+
+
 def test_a_held_or_readonly_key_shows_no_banner(tray, monkeypatch):
     bridge, root, _calls, _warnings = tray
     _record(bridge, monkeypatch)

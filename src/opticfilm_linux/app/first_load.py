@@ -12,9 +12,12 @@ from opticfilm_linux.scanner.base import ScannerStatus
 from opticfilm_linux.scanner.driver import ScannerInUse
 from opticfilm_linux.scanner.interrupted import ScannerInterrupted, ScannerRefused
 
+# A cold scanner that was only ejected, or whose First load failed (also after an app restart),
+# reads as set up too: the way back to a load is a power cycle.
 WARM = (
     "The scanner is already set up, so Load next holder (L) is enough. First load is for a "
-    "scanner that was just switched on."
+    "scanner that was just switched on. If no holder has loaded since it was switched on, "
+    "power-cycle it, then use First load."
 )
 CANCELLED = "First load stopped. The scanner needs a power cycle before the next load."
 
@@ -153,6 +156,7 @@ class FirstLoadCommands:
             state,
             can_first_load=can_load,
             can_load_next=state.can_load_next and self._scanner_cold() is not True,
+            scanner_cold=self._scanner_cold() is True,
             load_phase=self._load_phase,
             load_exit_code=self._load_exit_code,
         )

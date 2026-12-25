@@ -272,6 +272,7 @@ class AppState:
     can_eject: bool = False
     can_load_next: bool = False
     next_strip_enabled: bool = True  # non-interactive load is enabled unless switched off
+    scanner_cold: bool = False  # the last status answer showed a scanner just switched on
     holder_busy: bool = False  # an eject or load is queued or running
     can_confirm_scanner: bool = False  # a command was cut off; the owner may confirm a reset
     export_dir: str = ""

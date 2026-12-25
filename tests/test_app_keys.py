@@ -92,6 +92,22 @@ def test_load_next_switched_off_says_so():
     assert "OPTICFILM_NEXT_STRIP" in decide(Action.LOAD_NEXT, state, 1).reason
 
 
+def test_load_next_on_a_cold_scanner_says_use_first_load():
+    state = dataclasses.replace(
+        OPEN, scanner=ScannerStatus.NOT_READY, can_load_next=False, scanner_cold=True
+    )
+    verdict = decide(Action.LOAD_NEXT, state, 1)
+    assert not verdict.allowed
+    assert verdict.reason == "The scanner was just switched on: use First load"
+
+
+def test_load_next_switched_off_wins_over_cold():
+    state = dataclasses.replace(
+        OPEN, can_load_next=False, scanner_cold=True, next_strip_enabled=False
+    )
+    assert "OPTICFILM_NEXT_STRIP" in decide(Action.LOAD_NEXT, state, 1).reason
+
+
 def test_finish_box_needs_a_collection_and_waits_for_metadata_update():
     no_box = dataclasses.replace(OPEN, collection="")
     assert not decide(Action.FINISH_BOX, no_box, 1).allowed

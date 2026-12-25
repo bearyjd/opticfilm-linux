@@ -12,7 +12,7 @@ import pytest
 from controller_helpers import open_new, wait_until
 from opticfilm_linux.app import load_and_scan as load_and_scan_module
 from opticfilm_linux.app.controller import Controller
-from opticfilm_linux.app.holder import NEXT_STRIP_OFF, WAIT_BATCH, WAIT_HOLDER, WAIT_SCAN
+from opticfilm_linux.app.holder import COLD, NEXT_STRIP_OFF, WAIT_BATCH, WAIT_HOLDER, WAIT_SCAN
 from opticfilm_linux.app.load_and_scan import (
     LOAD_SCAN_OFF,
     NOT_RELEASED,
@@ -45,6 +45,7 @@ class LoadScanner(FakeScanner):
         self.scans = 0
         self.pressed = False
         self.on_ready = None  # called once, by the first status read that answers READY
+        self.cold = None  # the report's word on a scanner just switched on
 
     def status(self):
         return self.current_status
@@ -54,7 +55,7 @@ class LoadScanner(FakeScanner):
         if hook is not None and self.current_status is ScannerStatus.READY:
             self.on_ready = None
             hook()
-        return StatusReading(self.current_status, self.pressed)
+        return StatusReading(self.current_status, self.pressed, cold=self.cold)
 
     def load_next_strip(self):
         self.calls.append("load")
@@ -399,6 +400,18 @@ def test_refused_while_next_strip_is_off(build, tmp_path):
     controller._next_strip = False
     wait_until(controller, lambda: not controller.state().can_load_and_scan, SHORT)
     assert_refused(controller, scanner, NEXT_STRIP_OFF)
+
+
+def test_refused_on_a_scanner_just_switched_on(build, tmp_path):
+    """Its quick load cannot set up a cold scanner: only First load can."""
+    controller, scanner = build()
+    released(controller, scanner, tmp_path)
+    scanner.cold = True
+    wait_until(controller, lambda: controller.state().scanner_cold, SHORT)
+    assert not controller.state().can_load_and_scan
+    assert_refused(controller, scanner, COLD)
+    assert scanner.calls == []
+    assert controller.state().load_scan_phase == "idle"
 
 
 def test_refused_for_a_read_only_batch(build, tmp_path):

@@ -14,6 +14,8 @@ from opticfilm_linux.app.holder import NEXT_STRIP_OFF
 from opticfilm_linux.app.state import AppState
 from opticfilm_linux.scanner.base import ScannerStatus
 
+LOAD_COLD = "The scanner was just switched on: use First load"
+
 
 class Action(Enum):
     SCAN = "scan"
@@ -82,6 +84,8 @@ def _eject_reason(state: AppState) -> str:
 def _load_reason(state: AppState) -> str:
     if not state.next_strip_enabled:
         return NEXT_STRIP_OFF
+    if state.scanner_cold:
+        return LOAD_COLD
     if state.scanner is not ScannerStatus.NOT_READY:
         return "Load next holder works after the holder was ejected"
     return "Load next holder is not available right now"

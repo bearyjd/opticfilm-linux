@@ -10,6 +10,7 @@ import pytest
 from controller_helpers import open_new, wait_until
 from opticfilm_linux.app import first_load as first_load_module
 from opticfilm_linux.app import holder as holder_module
+from opticfilm_linux.app import keys
 from opticfilm_linux.app.controller import Controller
 from opticfilm_linux.app.status import StatusPoller
 from opticfilm_linux.scanner.base import ScanError, ScannerStatus, StatusReading
@@ -176,3 +177,70 @@ def test_the_poller_keeps_the_last_warmth_and_forgets_it_on_a_failed_read(sweep6
     scanner.cold = "raise"
     poll()
     assert poller.peek_cold() is None
+
+
+def test_the_l_key_on_a_cold_scanner_says_why(make, tmp_path):
+    """The key refuses with the reason, not a generic "not available"."""
+    c, scanner = make(cold=True)
+    state = _settled(c, tmp_path)
+    verdict = keys.decide(keys.Action.LOAD_NEXT, state, 1)
+    assert not verdict.allowed
+    assert verdict.reason == "The scanner was just switched on: use First load"
+    assert scanner.load_calls == 0
+
+
+def _eject_turns_warm(scanner):
+    """An eject on a cold scanner homes it: register 0x01 then reads 0x22 (recorded 2026-10-31)."""
+
+    def eject():
+        scanner.calls.append("eject")
+        scanner.cold = False
+
+    scanner.eject = eject
+
+
+def test_an_eject_on_a_cold_scanner_says_power_cycle_then_first_load(make, tmp_path):
+    """After a cold eject the scanner reads as set up, so First load is refused; the advice must
+    not send the owner to the quick load, which is not known to work then."""
+    c, scanner = make(cold=True)
+    _settled(c, tmp_path)
+    _eject_turns_warm(scanner)
+    c.eject_holder()
+    wait_until(c, lambda: getattr(c.state().banner, "message", None) is not None)
+    banner = c.state().banner
+    assert banner.message == holder_module.EJECTED_COLD and scanner.calls == ["eject"]
+    assert "power-cycle" in banner.message.lower() and "then use First load" in banner.message
+    assert "Load next holder (L)" not in banner.message
+
+
+def test_first_load_refused_after_a_cold_eject_says_power_cycle_then_first_load(make, tmp_path):
+    c, scanner = make(cold=True)
+    _settled(c, tmp_path)
+    _eject_turns_warm(scanner)
+    c.eject_holder()
+    wait_until(c, lambda: scanner.calls == ["eject"] and not c.state().holder_busy)
+    wait_until(c, lambda: c.state().can_load_next)  # the poll after the eject: warm now
+    c.first_load()
+    wait_until(c, lambda: getattr(c.state().banner, "message", None) == first_load_module.WARM)
+    assert "power-cycle it, then use First load" in first_load_module.WARM
+    assert scanner.calls == ["eject"]
+
+
+def test_after_the_power_cycle_first_load_is_offered_again(make, tmp_path):
+    """The advice leads somewhere: a power cycle reads cold, and First load runs."""
+    c, scanner = make(cold=True)
+    _settled(c, tmp_path)
+    _eject_turns_warm(scanner)
+    c.eject_holder()
+    wait_until(c, lambda: c.state().can_load_next and not c.state().can_first_load)
+    scanner.cold = True  # switched off and on
+    wait_until(c, lambda: c.state().can_first_load)
+    c.first_load()
+    wait_until(c, lambda: c.state().load_phase == "await_reinsert")
+    c.first_load_done()
+    wait_until(c, lambda: c.state().load_phase == "done" and not c.state().holder_busy)
+    assert scanner.calls == ["eject", "first load"]
+
+
+def test_the_cold_refusal_does_not_call_an_eject_a_set_up(make, tmp_path):
+    assert "after First load" in holder_module.COLD
