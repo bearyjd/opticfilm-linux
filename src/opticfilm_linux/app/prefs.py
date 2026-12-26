@@ -49,7 +49,14 @@ SWITCH_KEYS = (
 )
 _SWITCH_ON = ("1", "true")
 # Starting value of a switch that was never saved. A saved "0" or "1" always wins over this.
-SWITCH_DEFAULTS = {AUTO_EXPORT_KEY: True, SKIP_EMPTY_KEY: True, UPDATE_METADATA_KEY: True}
+# Automatic eject: the owner said yes on 2026-12-25, to take effect only after hardware rungs H5, H7
+# and H8 have each passed twice on the scanner.
+SWITCH_DEFAULTS = {
+    AUTO_EJECT_KEY: True,
+    AUTO_EXPORT_KEY: True,
+    SKIP_EMPTY_KEY: True,
+    UPDATE_METADATA_KEY: True,
+}
 
 
 class Prefs(Protocol):

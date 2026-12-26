@@ -5,8 +5,8 @@ An explicit environment variable (``OPTICFILM_AUTO_EJECT``, ``OPTICFILM_SKIP_EMP
 ``OPTICFILM_SKIP_GAPS``, ``OPTICFILM_LOAD_AND_SCAN``,
 ``OPTICFILM_UPDATE_EXPORTED_METADATA_AUTOMATICALLY``) always
 wins over the saved value and locks the switch in the app. Unset means "use the saved value",
-which on a fresh profile is on for skip-empty, the automatic-export default and the automatic
-JPEG update, and off for auto-eject, skip-gaps and Load & scan (``prefs.SWITCH_DEFAULTS``).
+which on a fresh profile is on for auto-eject, skip-empty, the automatic-export default and the
+automatic JPEG update, and off for skip-gaps and Load & scan (``prefs.SWITCH_DEFAULTS``).
 """
 
 from __future__ import annotations
@@ -59,7 +59,10 @@ def resolve_switch(env: bool | None, pref: bool) -> bool:
 def startup_switches(prefs: Prefs) -> dict:
     """``Controller`` keyword arguments for the saved switches and the environment."""
     envs = {name: env_switch(env) for name, env in ENV_NAMES.items()}
-    envs["load_and_scan"] = env_switch_fail_off(LOAD_AND_SCAN_ENV)  # moves the motor: fail safe
+    # These move the motor: an unreadable value locks them off, never defers to a saved or
+    # default ON (automatic eject is on by default).
+    envs["load_and_scan"] = env_switch_fail_off(LOAD_AND_SCAN_ENV)
+    envs["auto_eject"] = env_switch_fail_off(AUTO_EJECT_ENV)
     values = {
         name: resolve_switch(env, read_switch(prefs, SAVED_KEYS[name]))
         for name, env in envs.items()

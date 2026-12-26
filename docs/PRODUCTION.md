@@ -53,7 +53,7 @@ Tick each item.
 | JPEG size | **3600 dpi size**: the same as full size at 3600 dpi; it caps a 7200 dpi scan at 3600 dpi | Start page |
 | Skip empty openings | **on** | **Workflow settings…**, or `OPTICFILM_SKIP_EMPTY` (the variable wins and locks the switch) |
 | Keep raw scans after export | **on**, for now. This is the one switch for the raw scans: untick it on the Start page (or set `DEFAULT_KEEP_RAW` in `app/prefs.py` to change the default of new batches) and the app frees each tray's raw scans after its export is verified. The owner turns it off after two supervised trays. That freeing path has **never run on hardware**. | Start page, per batch |
-| Automatic eject | **off**, never run on hardware | **Workflow settings…**, or `OPTICFILM_AUTO_EJECT` |
+| Automatic eject | **on** (since hardware rungs H5, H7 and H8 each passed twice) | **Workflow settings…**, or `OPTICFILM_AUTO_EJECT` (a value that is not on/off locks it off) |
 | Load & scan | **off**, never run on hardware | **Workflow settings…**, or `OPTICFILM_LOAD_AND_SCAN` |
 
 A switch you already saved in **Workflow settings…** keeps its saved value; the new defaults
@@ -79,7 +79,7 @@ Grandma's camera`, `Christmas 1983 - Dec` or `wedding, 6/1979`. A suggestion app
 **Use suggestion** (or Ctrl+Enter in the box) fills the Description with your words and the
 Date with the suggested year or year and month. It only fills fields you left empty; to
 overwrite something you typed, use the separate **Replace my description** or **Replace my
-date** button. Nothing is saved until you press Create batch, and you can edit every field.
+date** button. Nothing is saved until you press Create batch (on the **Switch collection** form the button can read **Scan**, which creates the batch and scans once), and you can edit every field.
 
 The card also starts with guesses, all editable and never over something you typed: Collection,
 Album, Section and Slides per section come from your previous batch, and Box is the previous
@@ -173,14 +173,15 @@ With the defaults, the steady-state loop per tray is: eject, swap the holder, **
 automatic; raw scans are kept). You only open a tray for slides that were flagged. The first
 hands-free tray with these defaults has not been run on the scanner.
 
-- The holder **stays latched** after a scan. Automatic eject exists but is **off by default**: switch it on in
-  **Workflow settings…** (saved between runs) or set `OPTICFILM_AUTO_EJECT=1` (also `true`, `yes`,
-  `on`) before starting the app; the variable overrides the saved setting and locks the switch.
+- Automatic eject is **on by default**: after a good scan the app ejects the holder. Switch it off in
+  **Workflow settings…** (saved between runs) or set `OPTICFILM_AUTO_EJECT=0` (also `false`, `no`,
+  `off`) before starting the app; the variable overrides the saved setting and locks the switch, and
+  a value that is not on/off locks it off.
   It then runs its own eject once a good scan has fully ended. It skips with a banner ("Automatic eject skipped") and
   does not retry if the scan failed, the driver exited with an error, the batch is closing or the
   scanner state is unknown. It has **not** been run on the scanner, supervised or not
   (stays off until rungs H5, H7 and H8 of the [hardware ladder](hardware-checklist.md#hardware-ladder-for-off-by-default-switches) have passed twice).
-- **Load & scan** (one press, or Enter, after an eject the app saw finish) is off by default and has not been run on the scanner; its supervised
+- **Load & scan** (one press, or Enter when that is the main button, after an eject the app saw finish) is off by default and has not been run on the scanner; its supervised
   hardware check has not been done; the project keeps it off by default until that has passed
   twice, and nothing in the app prevents switching it on, so do not enable it before then. See the README
   section "Keyboard and workflow settings".
@@ -199,6 +200,7 @@ nobody has used them on the scanner yet):
 | `L` | Load next holder |
 | `X` | Open Export (it never exports by itself) |
 | `F` | Ask to finish the box (confirm dialog, **Cancel** focused) |
+| `Enter` | Scan when Scan is the main button; Load & scan when that is the main button and the setting is on; never a plain load |
 
 They never skip the latch confirmation, the raw-free approval, the empty-frame confirmation or any
 confirm dialog, and do not switch on automatic eject or Load & scan.

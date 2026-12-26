@@ -37,9 +37,9 @@ from opticfilm_linux.batch.store import BatchStore
 qapp = smoke.qapp
 
 
-def _build(sweep600_dir, prefs):
+def _build(sweep600_dir, prefs, demo_dpi=600):
     controller = Controller(scanner_factory(sweep600_dir), reopen_prefs=lambda: prefs)
-    bridge = Bridge(controller, prefs, demo_dpi=600)
+    bridge = Bridge(controller, prefs, demo_dpi=demo_dpi)
     provider = PreviewProvider(lambda n, p, k: controller.preview_path(n, p, k))
     engine, warnings = create_engine(bridge, provider, size=(1220, 780))
     assert engine.rootObjects(), warnings
