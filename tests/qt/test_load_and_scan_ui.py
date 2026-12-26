@@ -710,17 +710,25 @@ def test_no_phase_text_while_idle_or_switched_off(window):
 # -- on the fake scanner ---------------------------------------------------------------------
 
 
-def test_eject_then_enter_loads_once_and_scans_once(window):
+@pytest.mark.parametrize("auto_eject", [False, True], ids=["manual", "automatic"])
+def test_eject_then_enter_loads_once_and_scans_once(window, auto_eject):
     bridge, root, scanner, _prefs = window()
+    if not auto_eject:
+        bridge.setAutoEject(False)
+    assert bridge.autoEjectEnabled == auto_eject
     bridge.setLoadAndScan(True)
     _released(bridge, scanner)
     _wait(bridge, lambda: bridge.canLoadAndScan)
     _enter(root)
     _wait(bridge, lambda: scanner.scans == 1 and bridge.loadScanPhase == "idle", timeout=20)
-    assert scanner.calls == ["load"]
-    assert scanner.load_calls == 1
     _wait(bridge, lambda: not bridge.scanPending, timeout=20)
-    assert not bridge.canLoadAndScan  # once per eject
+    if auto_eject:
+        _wait(bridge, lambda: bridge.holderLatchText.endswith("released"))
+    else:
+        assert not bridge.canLoadAndScan  # no new eject to authorize another load
+    assert scanner.calls == (["load", "eject"] if auto_eject else ["load"])
+    assert scanner.load_calls == 1
+    assert scanner.scans == 1
 
 
 def test_wait_then_close_during_the_load_wait_does_not_reopen_and_closes_after(window):
