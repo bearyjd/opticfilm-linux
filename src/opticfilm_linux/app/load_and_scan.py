@@ -98,11 +98,14 @@ class LoadAndScanCommands:
         poller = session.poller if session is not None else None
         status, sequence = poller.snapshot() if poller is not None else (ScannerStatus.UNKNOWN, 0)
         marker = interrupted.is_pending()  # storage: read outside the lock
+        queued = self._queued_layout_refusal(session)  # before the holder moves, not after
         self._pause_metadata_update()
         with self._lock:
             refusal = self._load_scan_refusal(session, status, sequence)
             if refusal is None and marker:
                 refusal = SCANNER_INTERRUPTED
+            if refusal is None and queued:
+                refusal = queued
             if refusal is None:
                 self._holder_busy = self._load_scan_owned = True
                 self._load_scan_phase = "loading"
@@ -255,9 +258,10 @@ class LoadAndScanCommands:
             self._scans_queued += 1
             self._snapshot_auto_eject()
             skipped = self._take_scan_openings()
+            layout = self._take_queued_layout()  # this holder goes to a queued box or section
             self._load_scan_phase = "scanning"
         self._submit_reserved_scan(
-            lambda runner: runner.scan_tray(skipped=skipped), "Could not start a scan"
+            lambda runner: runner.scan_tray(skipped=skipped), "Could not start a scan", layout
         )
         return None
 

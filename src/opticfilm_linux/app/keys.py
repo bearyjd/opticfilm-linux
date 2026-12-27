@@ -112,7 +112,10 @@ def decide(
         Action.SCAN: (state.can_scan, _scan_reason),
         Action.EJECT: (state.can_eject, _eject_reason),
         Action.LOAD_NEXT: (state.can_load_next, _load_reason),
-        Action.FINISH_BOX: (state.can_finish_box and bool(state.collection), _finish_reason),
+        Action.FINISH_BOX: (
+            (state.can_finish_box or state.can_queue_section) and bool(state.collection),
+            _finish_reason,
+        ),
     }
     open_, reason = gates[action]
     if open_:

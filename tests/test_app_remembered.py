@@ -115,7 +115,9 @@ def test_a_refused_finish_box_publishes_no_commit(c, tmp_path):
     _drain(c)
     committed = c.state().layout_commit
     c._set(_scans_queued=1)
-    _fail(c, lambda: c.finish_box(True))  # refused before it is queued
+    c.finish_box(True)  # during a scan it is only queued for the next holder: nothing is written
+    assert c.state().queued_layout == "Box 2"
+    c.cancel_queued_layout()
     c._set(_scans_queued=0)
     _fail(c, lambda: c.finish_box(False))  # refused by the store: "f" is the last section
     _drain(c)

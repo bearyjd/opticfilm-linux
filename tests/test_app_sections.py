@@ -57,7 +57,9 @@ def test_finish_section_allocates_fresh_tray_after_reopen(tmp_path, sweep600_dir
 
 
 @pytest.mark.parametrize("busy", ["scan", "move", "job", "enhancement"])
-def test_finish_refused_during_scan_move_or_job(tmp_path, sweep600_dir, busy):
+def test_finish_refused_during_a_move_and_queued_during_scan_job_or_enhancement(
+    tmp_path, sweep600_dir, busy
+):
     c = make_controller(sweep600_dir)
     gate = threading.Event()
     try:
@@ -73,7 +75,14 @@ def test_finish_refused_during_scan_move_or_job(tmp_path, sweep600_dir, busy):
         else:
             c._set(_updating=frozenset({(1, 1)}))
         c.finish_box(False)
-        wait_until(c, lambda: c.state().banner is not None)
+        if busy == "move":
+            wait_until(c, lambda: c.state().banner is not None)
+            assert c.state().queued_layout == ""
+        else:  # queued for the next holder's scan press (one-screen design), written later
+            assert c.state().banner is None
+            assert c.state().queued_layout == "Section b"
+            c._rebuild()
+            assert c.state().queued_layout == "Section b" and c.state().can_queue_section
         assert c._session.store.snapshot() == before
         assert not c.state().can_finish_box
     finally:
@@ -219,7 +228,7 @@ def test_transition_submission_failure_releases_reservation(tmp_path, sweep600_d
 
 
 @pytest.mark.parametrize("source", ["orientation", "reopened_stale"])
-def test_finish_refused_while_reenhancement_runs(tmp_path, sweep600_dir, monkeypatch, source):
+def test_finish_queued_while_reenhancement_runs(tmp_path, sweep600_dir, monkeypatch, source):
     entered, release = threading.Event(), threading.Event()
 
     def blocked_preview(store, number, position):
@@ -249,12 +258,15 @@ def test_finish_refused_while_reenhancement_runs(tmp_path, sweep600_dir, monkeyp
         c._rebuild()
         before = c._session.store.snapshot()
         assert not c.state().can_finish_box
-        c.finish_box(False)
-        wait_until(c, lambda: c.state().banner is not None)
+        c.finish_box(False)  # queued for the next holder's scan press, not written now
+        assert c.state().queued_layout == "Section b"
         assert c._session.store.snapshot() == before
         release.set()
         wait_until(c, lambda: c.state().can_finish_box)
-        c.finish_box(False)
+        assert c.state().queued_layout == "Section b"  # the repair's end applies nothing
+        assert c._session.store.snapshot().section == "a"
+        c.cancel_queued_layout()
+        c.finish_box(False)  # idle and nothing queued: at once, as before
         wait_until(c, lambda: c.state().section == "b")
     finally:
         release.set()

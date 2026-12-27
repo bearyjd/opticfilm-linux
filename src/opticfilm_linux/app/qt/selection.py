@@ -15,6 +15,10 @@ FIELDS = {
 class SelectionBridge(QObject):
     """Mixin base of Bridge: needs its _controller and _flush_now()."""
 
+    @Slot(bool)
+    def setEditing(self, busy: bool) -> None:  # noqa: N802
+        self._controller.set_editing(busy)
+
     @Slot(int, int, int)
     def selectSlide(self, number: int, position: int, modifiers: int) -> None:  # noqa: N802
         self._flush_now()

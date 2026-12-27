@@ -303,6 +303,9 @@ class BatchDefaults:
             raise ValueError("jpeg_size must be full or 3600")
 
 
+QUEUED_LAYOUTS = ("", "box", "section")
+
+
 @dataclass(frozen=True)
 class BatchManifest:
     name: str
@@ -318,10 +321,15 @@ class BatchManifest:
     section: str = "a"
     section_size: int = 140
     description: str = ""
+    # Finish box ("box") or Next section ("section") queued for the next holder; "" if none.
+    # Written only while one is queued, so older batch files load unchanged.
+    queued_layout: str = ""
 
     def __post_init__(self) -> None:
         if type(self.first_tray_released) is not bool:
             raise ValueError("first_tray_released must be a boolean")
+        if not isinstance(self.queued_layout, str) or self.queued_layout not in QUEUED_LAYOUTS:
+            raise ValueError("queued_layout must be box or section")
         object.__setattr__(
             self, "collection", _check_location(self.collection, self.box, self.section)
         )
