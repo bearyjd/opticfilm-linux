@@ -410,12 +410,17 @@ class HolderCommands:
                 )
                 raise
 
+        session = self._session
         future = self._run_writer(sequenced_job, message, droppable=True)
-        self._track(future, self._scan_handed_over)
+        self._track(future, lambda: self._scan_handed_over(session, layout))
 
-    def _scan_handed_over(self) -> None:
+    def _scan_handed_over(self, session, layout: bool | None) -> None:
         with self._lock:
             self._scans_queued -= 1
+            # A dropped writer never reached _apply_queued_layout, so the change is still due.
+            if session is self._session and layout is not None and self._layout_in_flight is layout:
+                self._queued_layout = layout
+                self._layout_in_flight = None
 
     def _cancel_queued_holder(self) -> None:
         """A movement that has not started never runs once the batch is closing, and a Load &

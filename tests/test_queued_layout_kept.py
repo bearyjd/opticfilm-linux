@@ -272,3 +272,21 @@ def test_a_refresh_read_before_the_change_is_not_published(tmp_path, sweep600_di
         assert c.state() is before  # the stale box 1 layout was dropped, not published
     finally:
         c.shutdown()
+
+
+def test_a_dropped_scan_preserves_the_queued_change(tmp_path, sweep600_dir, monkeypatch):
+    c, gate = _held_scan(sweep600_dir)
+    try:
+        _queue_during_a_scan(c, gate, tmp_path / "b", next_box=False)
+        wait_until(c, lambda: c.state().can_scan)
+        with monkeypatch.context() as patch:
+            patch.setattr(c, "_run_writer", lambda *args, **kwargs: None)
+            c.scan()
+        wait_until(c, lambda: c.state().queued_layout == "Section b")
+        assert _where(c) == (1, "a")
+        c.scan()
+        wait_all_in_review(c, 2)
+        assert _where(c) == (1, "b")
+    finally:
+        gate.set()
+        c.shutdown()
