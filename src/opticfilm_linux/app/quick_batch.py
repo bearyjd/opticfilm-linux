@@ -124,13 +124,13 @@ def _work_problem(collection: Path) -> str:
     work = collection / WORK_SUBFOLDER
     if work.is_symlink() or (work.exists() and not work.is_dir()):
         return f"{work} is in the way: the app keeps its {WORK_SUBFOLDER} folder there. {_MOVE}"
-    if (work / MANIFEST_FILE).exists():
+    if work.is_dir() and any(work.iterdir()):
+        if not (work / MANIFEST_FILE).exists():
+            return f"{work} already contains files. Choose another folder."
         return (
             f"This folder already holds a batch that is not finished ({work}). Open that batch "
             "to scan more into it, or choose another name."
         )
-    if work.is_dir() and any(work.iterdir()):
-        return f"{work} already contains files. Choose another folder."
     real = _real(collection)
     try:
         lost = places.lost_at_restart(real)  # by file system: /run/media/<user>/ is a drive
