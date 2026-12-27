@@ -15,7 +15,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from opticfilm_linux.batch.manifest import from_json, to_json
+from opticfilm_linux.batch.manifest import (
+    MANIFEST_VERSION,
+    WORK_AREA_VERSION,
+    from_json,
+    to_json,
+)
 from opticfilm_linux.batch.metadata import validate_description
 from opticfilm_linux.batch.model import BatchDefaults, BatchManifest, TrayRecord, TrayStage
 from opticfilm_linux.batch.rescan import can_fall_back, fallen_back, set_aside_sweeps
@@ -75,6 +80,7 @@ class BatchStore:
         section: str = "a",
         section_size: int = 140,
         description: str = "",
+        work_area: bool = False,
     ) -> "BatchStore":
         directory = directory.resolve()
         _refuse_existing(directory)
@@ -88,6 +94,8 @@ class BatchStore:
             section=section,
             section_size=section_size,
             description=validate_description(description),
+            work_area=work_area,
+            version=WORK_AREA_VERSION if work_area else MANIFEST_VERSION,
         )
         directory.mkdir(parents=True, exist_ok=True)
         identity = _directory_identity(directory)

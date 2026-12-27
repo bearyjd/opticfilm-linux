@@ -31,6 +31,7 @@ from opticfilm_linux.batch.events import (
     TrayFailed,
     TrayStageChanged,
 )
+from opticfilm_linux.batch.finish import check_not_finished
 from opticfilm_linux.batch.layout import allocate_location, location_is_active
 from opticfilm_linux.batch.metadata import without_meta
 from opticfilm_linux.batch.model import (
@@ -85,6 +86,7 @@ def _restart_rescan(
     fall_back_on: TrayRecord | None = None,
 ) -> BatchManifest:
     number = tray.number
+    check_not_finished(manifest)  # under the store lock: a finish cannot slip in between
     current = next(t for t in manifest.trays if t.number == number)
     if current.raw_removed and not current.cleanup_sweeps:
         review._require_raw(current)
@@ -165,6 +167,7 @@ class BatchRunner:
         defaults = self._store.snapshot().defaults
 
         def add(manifest: BatchManifest) -> BatchManifest:
+            check_not_finished(manifest)
             tray = TrayRecord(
                 number=len(manifest.trays) + 1,
                 stage=TrayStage.SCANNING,

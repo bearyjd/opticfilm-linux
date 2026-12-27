@@ -397,6 +397,8 @@ class AutoPipeline:
         tray = self._tray(number)
         if tray.auto != "verified" or cleanup_pending(self.store, tray):
             return
+        if manifest.work_area and not tray.raw_removed:
+            return  # verified; its working scans go when the owner finishes the collection
         if not self._cleanup_permitted(manifest, tray, release):
             reason = self._cleanup_hold_reason(manifest, tray)
             self._update(

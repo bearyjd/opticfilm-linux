@@ -102,7 +102,7 @@ class ReviewCommands:
                 if reserved:
                     self._scans_queued -= 1
                     if advanced:
-                        self._selected = None  # also drops a tray clicked while closing
+                        self._selected = self._follow_pending = None  # also drops a late click
                         self._section_revision += 1
                     self._section_closing = False  # one lock: shown only once it is all done
                     self._section_pending = False
@@ -134,7 +134,7 @@ class ReviewCommands:
             self._track(future, release)  # also release when writer validation skips the job
 
     def select_tray(self, number: int) -> None:
-        self._set(_selected=number)
+        self._set(_selected=number, _follow_pending=None)  # the owner's choice wins
 
     # -- review --------------------------------------------------------------------------
 

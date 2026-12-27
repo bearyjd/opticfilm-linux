@@ -56,6 +56,8 @@ from opticfilm_linux.batch.cleanup_state import (
 from opticfilm_linux.batch.empty import check_raw_coverage, is_empty_confirmed, scanned_slides
 from opticfilm_linux.batch.enhance import RawRemoved, options_for, require_scanned
 from opticfilm_linux.batch.export_contract import (
+    _complete_stage,
+    _delivers,
     _export_receipt,
     _metadata_spec,
     _pending_slides,
@@ -410,10 +412,10 @@ def _durable_digest(path: Path, root: Path) -> str:
 
 
 def _verify_export(tray: TrayRecord, *, jpeg_only: bool) -> None:
-    if tray.stage is not TrayStage.EXPORTED or not tray.slides:
+    if not _complete_stage(tray) or not tray.slides:
         raise BatchError(f"tray {tray.number} is not fully exported")
     for slide in tray.slides:
-        if slide.status in NO_DELIVERY:
+        if not _delivers(tray, slide):  # by slide, never by position: positions can repeat
             continue
         try:
             if (
@@ -481,6 +483,8 @@ def _verify_raw(store: BatchStore, tray: TrayRecord, folders: tuple[Path, ...]) 
         slides = split_positions(load_sweep(current))
         check_raw_coverage(tray, slides)
         for slide in scanned_slides(tray):
+            if slide.status is not SlideStatus.BLANK and not _delivers(tray, slide):
+                continue  # rejected in a finished collection: no export to match
             current_digest = raw_region_sha256(slides[slide.position])
             if slide.status is SlideStatus.BLANK:
                 if not is_empty_confirmed(tray, slide) or slide.blank_fingerprint != current_digest:
@@ -564,8 +568,11 @@ def _delete(
 
 def _check_render_receipts(manifest: BatchManifest, tray: TrayRecord) -> None:
     defaults = manifest.defaults
+    # Judged as finished, like the export check: a slide the owner rejected gets no export, so
+    # neither a missing receipt nor an old one of its own may refuse (review of #183)
+    delivering = dataclasses.replace(tray, finished=True)
     for slide in tray.slides:
-        if slide.status in NO_DELIVERY:
+        if not _delivers(delivering, slide):
             continue
         if not slide.exports or not slide.exports[-1].render_signature:
             raise CleanupPolicyRefused(
@@ -581,9 +588,58 @@ def _check_render_receipts(manifest: BatchManifest, tray: TrayRecord) -> None:
             raise CleanupPolicyRefused("invalid delivery path; re-export before cleanup") from exc
         expected = _render_signature(defaults, root, "jpeg", defaults.jpeg_size)
         if record.render_signature != expected:
+            differs = _what_differs(defaults, root, record)
             raise CleanupPolicyRefused(
-                "export settings differ from released settings; re-export before cleanup"
+                f"export settings differ from released settings ({differs}); re-export before "
+                "cleanup"
             )
+
+
+# The settings with a few possible values: trying each one-setting change finds the one that
+# differs, since the receipt keeps only a hash of the settings (review of #183)
+_SETTING_TRIES: dict[str, tuple[object, ...]] = {
+    "jpeg_size": ("full", "3600"),
+    "rotation": (0, 90, 180, 270),
+    "mirror": (False, True),
+    "dpi": (600, 1200, 2400, 3600, 4800, 7200),
+    "mode": ("positive", "negative"),
+    "infrared": (False, True),
+    "remove_dust": (False, True),
+    "skip_blank": (False, True),
+}
+_SETTING_NAMES = {
+    "jpeg_size": "the JPEG size changed",
+    "rotation": "the slide orientation changed",
+    "mirror": "the mirroring changed",
+    "dpi": "the resolution changed",
+    "mode": "the film type changed",
+    "infrared": "infrared cleaning was switched",
+    "remove_dust": "dust removal was switched",
+    "skip_blank": "skipping empty frames was switched",
+}
+
+
+def _what_differs(defaults: BatchDefaults, root: Path, record: ExportRecord) -> str:
+    """Which one setting differs from the export's, in plain words, or a general phrase."""
+    try:
+        written = Path(record.export_path).parents[len(Path(record.path).parts) - 1]
+    except IndexError:
+        written = root
+    if written != root and record.render_signature == _render_signature(
+        defaults, written, "jpeg", defaults.jpeg_size
+    ):
+        return f"the export folder changed from {written}"
+    for field, values in _SETTING_TRIES.items():
+        for value in values:
+            if value == getattr(defaults, field):
+                continue
+            try:
+                other = dataclasses.replace(defaults, **{field: value})
+            except ValueError:
+                continue
+            if record.render_signature == _render_signature(other, root, "jpeg", other.jpeg_size):
+                return _SETTING_NAMES[field]
+    return "an enhancement setting such as color, grain or sharpening, or several settings"
 
 
 def _verify_release_evidence(manifest: BatchManifest, tray: TrayRecord) -> None:
@@ -628,6 +684,12 @@ def _check_blank_decisions(tray: TrayRecord) -> None:
         )
 
 
+# Free space and automatic cleanup never touch a work-area collection: only Finish removes it
+WORK_AREA_UNFINISHED = (
+    "the working scans of a quick-path collection are removed when you finish the collection"
+)
+
+
 def _cleanup_policy(
     manifest: BatchManifest, number: int, *, release_first: bool, approved_sweep: int = 0
 ) -> None:
@@ -640,6 +702,8 @@ def _cleanup_policy(
         raise CleanupPolicyRefused(
             f"tray {number} was scanned again; its raw scans are kept until you approve the new one"
         )
+    if manifest.work_area and not tray.finished:
+        raise CleanupPolicyRefused(WORK_AREA_UNFINISHED)
     _check_blank_decisions(tray)
     if _unreviewed_flags(tray):
         raise CleanupPolicyRefused("flagged slides require owner review before freeing raw")
@@ -649,12 +713,60 @@ def _cleanup_policy(
     released = manifest.first_tray_released and manifest.released_render == _release_defaults(
         manifest.defaults
     )
+    if tray.finished:  # the owner finished the collection: that is the approval to release
+        if automatic:  # but never of exports written with other settings (review of #183)
+            _check_render_receipts(manifest, tray)
+        return
     if automatic and not released and not (release_first and _release_candidate(manifest, number)):
         raise CleanupPolicyRefused(
             "the first held tray requires explicit owner release for these settings"
         )
     if automatic:
         _check_render_receipts(manifest, tray)
+
+
+def render_receipt_problem(manifest: BatchManifest, tray: TrayRecord) -> str:
+    """Why an automatic batch's cleanup would refuse this tray's exports, or "": they were
+    written with other export settings, or carry no settings receipt."""
+    automatic = manifest.defaults.auto_export or any(
+        t.auto not in ("", "off") for t in manifest.trays
+    )
+    if not automatic:
+        return ""
+    try:
+        _check_render_receipts(manifest, tray)
+    except CleanupPolicyRefused as exc:
+        return str(exc)
+    return ""
+
+
+def finish_committed_removal(store: BatchStore, number: int, *, approved_sweep: int = 0) -> int:
+    """A finished tray whose removal was committed (``raw_removed``) but cut off: remove the
+    sweep folders it recorded, however far the cut-off removal got, with the ordinary cleanup's
+    safeguards: the cleanup lock, a failed rollback retried first (a check that refused this raw
+    undoes the mark, and then the ordinary checks decide), checked folders only (never a link,
+    never outside the batch) and the exports read back first. A sweep folder it did not record
+    is left. Returns the bytes freed."""
+    with _CLEANUP_LOCK:
+        retry_cleanup_resets(store)
+        tray = _tray(store.snapshot(), number)
+        if not tray.raw_removed or not tray.cleanup_sweeps:
+            return _cleanup_raw(store, number, release_first=False, approved_sweep=approved_sweep)
+        if not tray.finished:
+            raise CleanupPolicyRefused(f"tray {number} has no committed removal to finish")
+        recorded = tuple(
+            path
+            for path in _checked_sweep_folders(store, number)
+            if path.name.removeprefix("sweep-").isdigit()
+            and int(path.name.removeprefix("sweep-")) in tray.cleanup_sweeps
+        )
+        _safe_receipt_paths(store, tray)
+        _verify_export(tray, jpeg_only=False)
+        freed = sum(_folder_size(path) for path in recorded)
+        for path in recorded:
+            shutil.rmtree(path)
+        _record_cleanup_complete(store, tray)
+        return freed + drop_turn_masters(store, number)
 
 
 def _recheck_released_raw(store: BatchStore, manifest: BatchManifest, number: int) -> None:
@@ -685,7 +797,7 @@ def check_cleanup_allowed(
     if tray.raw_removed:
         _check_interrupted_cleanup(store, tray, _checked_snapshot)
         return tray
-    if tray.stage is not TrayStage.EXPORTED:
+    if not _complete_stage(tray):
         raise CleanupPolicyRefused(
             f"tray {number} is {tray.stage}; only exported trays can be cleaned up"
         )
