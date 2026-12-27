@@ -17,6 +17,7 @@ from typing import Literal
 
 # run_export, AutoPipeline and run_free_space are re-exported here on purpose: the mixins call
 # them as ``controller.<name>`` and tests patch them on this module.
+from opticfilm_linux.app.auto import AUTO_EDIT_QUIET_S
 from opticfilm_linux.app.auto import AutoPipeline as AutoPipeline
 from opticfilm_linux.app.commands import ReviewCommands
 from opticfilm_linux.app.eject_watch import UNIT, EjectWatch
@@ -123,6 +124,8 @@ class Controller(
         load_clock: Callable[[], float] = time.monotonic,  # the READY wait's own clock
         *,
         reopen_prefs: Callable[[], Prefs] | None = None,
+        auto_quiet_s: float = AUTO_EDIT_QUIET_S,
+        auto_clock: Callable[[], float] = time.monotonic,  # the quiet period's own clock
     ) -> None:
         self._factory = scanner_factory
         self._reopen_prefs = reopen_prefs
@@ -136,8 +139,7 @@ class Controller(
         self._update_metadata = update_exported_metadata_automatically
         self._init_holder_workers()
         self._init_load_and_scan(load_and_scan, load_ready_timeout_s, load_clock)
-        self._scans_queued = 0  # scan commands submitted but not yet handed to the runner
-        self._long_jobs = 0  # exports and free-space jobs on their way to the jobs worker
+        self._init_auto_quiet(auto_quiet_s, auto_clock)
         self._clock = clock
         self._lock = threading.Lock()
         self._command = ThreadPoolExecutor(max_workers=1, thread_name_prefix="app-command")
@@ -155,6 +157,8 @@ class Controller(
         self._reported = EMPTY_STATE
 
     def _initialize_jobs(self) -> None:
+        self._scans_queued = 0  # scan commands submitted but not yet handed to the runner
+        self._long_jobs = 0  # exports and free-space jobs on their way to the jobs worker
         self._job_futures: set[Future] = set()
         self._jobs_idle = threading.Condition(self._lock)
         self._selected: int | None = None
@@ -217,6 +221,7 @@ class Controller(
     def tick(self) -> bool:
         """Drain runner events, start a refresh if none is running; True if the state changed."""
         self._drain_events()
+        self._release_quiet_trays()
         session = self._session
         if session is not None and session.poller is not None:
             session.poller.poll()
@@ -474,6 +479,8 @@ class Controller(
             self._auto_due = set()
             self._auto_active = set()
             self._auto_retried = set()
+            self._auto_quiet_until = {}
+            self._auto_quiet_due = set()
             self._cancel_auto = threading.Event()
 
     def _scanner_problem(self, message: str, detail: str) -> None:

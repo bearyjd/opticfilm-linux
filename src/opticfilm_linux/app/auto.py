@@ -19,6 +19,7 @@ from opticfilm_linux.batch.export import (
     export_batch,
     verify_tray_export,
 )
+from opticfilm_linux.batch.export_contract import _render_defaults
 from opticfilm_linux.batch.metadata import without_meta
 from opticfilm_linux.batch.model import NO_DELIVERY, SlideStatus, TrayStage, advisory_only
 from opticfilm_linux.batch.rescan import needs_approval
@@ -28,6 +29,11 @@ from opticfilm_linux.batch.store import BatchError, BatchStore
 READY = (TrayStage.REVIEW, TrayStage.EXPORTED)
 INCOMPLETE = ("pending", "exported", "verified")
 MISSING_DESTINATION = "Choose an album folder before automatic export"
+WAITING_FOR_PREVIEWS = "Waiting for updated previews"
+# After an edit on a tray, automatic export of that tray starts again only once no edit has
+# been made on it for this long, so it is not restarted between the owner's turns. A new
+# settle delay for automatic re-export only; scans, Finish and manual export never wait.
+AUTO_EDIT_QUIET_S = 3.0
 
 
 class _Superseded(Exception):
@@ -210,10 +216,39 @@ class AutoPipeline:
         defaults = self.store.snapshot().defaults
         if not defaults.export_dir:
             raise BatchError(MISSING_DESTINATION)
-        failed, errors = [], []
+        started = self._render_inputs(number)
+        had_file = {s.position for s in self._tray(number).slides if s.exported}
+        exported = self._export_slides(number, defaults)
+        if exported is None:
+            return False
+        errors, refused, written = exported
+        edited = self._edited(number, started, refused | had_file | written)
+        errors = {p: e for p, e in errors.items() if p not in edited}
+        if errors:
+            outcome = self._failure_outcome(number, before)
+            self._update(
+                number,
+                expected=expected,
+                auto="failed",
+                auto_failed=tuple(errors),
+                auto_error=outcome + ". " + "; ".join(errors.values()),
+            )
+            return False
+        if self._unexported(self._tray(number)) & edited:
+            self._wait_for_edits(number, expected=expected)
+            return False
+        self._update(number, expected=expected, auto="exported")
+        return True
+
+    def _export_slides(self, number: int, defaults) -> tuple[dict, set[int], set[int]] | None:
+        """Export each slide on its own: the errors by position, the positions refused as stale
+        and those given a file, or None if cancelled."""
+        errors: dict[int, str] = {}
+        refused: set[int] = set()
+        written: set[int] = set()
         for slide in self._tray(number).slides:
             if self.cancel.is_set():
-                return False
+                return None
             try:
                 result = export_batch(
                     self.store,
@@ -224,22 +259,49 @@ class AutoPipeline:
                     jpeg_size=defaults.jpeg_size,
                 )
                 if result.cancelled:
-                    return False
+                    return None
+                refused.update(p for n, p in result.refused if n == number)
+                if result.written:
+                    written.add(slide.position)
             except Exception as exc:
-                failed.append(slide.position)
-                errors.append(f"Slide {slide.position}: {exc}")
-        if failed:
-            outcome = self._failure_outcome(number, before)
-            self._update(
-                number,
-                expected=expected,
-                auto="failed",
-                auto_failed=tuple(failed),
-                auto_error=outcome + ". " + "; ".join(errors),
-            )
-            return False
-        self._update(number, expected=expected, auto="exported")
-        return True
+                errors[slide.position] = f"Slide {slide.position}: {exc}"
+        return errors, refused, written
+
+    def _edited(self, number: int, started: dict[int, tuple], settled: set[int]) -> set[int]:
+        """Slides an edit superseded during the export: their render inputs changed, or, from
+        ``settled`` (refused as stale, or given a file at some point), they have no file now.
+        An edit and its undo leave the inputs as they were, but not the file."""
+        current = self._render_inputs(number)
+        changed = {p for p, inputs in current.items() if inputs != started.get(p)}
+        return changed | (settled & self._unexported(self._tray(number)))
+
+    def _render_inputs(self, number: int) -> dict[int, tuple]:
+        """What a slide's export depends on, by position: an edit changes it."""
+        manifest = self.store.snapshot()
+        tray = next(t for t in manifest.trays if t.number == number)
+        shared = (tray.sweep_version, tray.mode, _render_defaults(manifest.defaults))
+        return {s.position: (*shared, s.settings, s.status) for s in tray.slides}
+
+    @staticmethod
+    def _unexported(tray, *, edited_only: bool = False) -> set[int]:
+        """Accepted slides still to export; ``edited_only``: those awaiting an edit's preview."""
+        return {
+            s.position
+            for s in tray.slides
+            if s.status is SlideStatus.ACCEPTED
+            and not s.exported
+            and (s.preview_stale or not edited_only)
+        }
+
+    def _wait_for_edits(self, number: int, *, expected: str) -> None:
+        """Slides edited meanwhile: export again once their previews are current."""
+        self._update(
+            number,
+            expected=expected,
+            auto="pending",
+            auto_error=WAITING_FOR_PREVIEWS,
+            auto_failed=(),
+        )
 
     def _failed(self, number: int, exc: Exception, *, before, expected=None) -> None:
         expected = self._tray(number).auto if expected is None else expected
@@ -375,12 +437,15 @@ class AutoPipeline:
                 number, expected=expected
             ):
                 return
+            if self._unexported(self._tray(number), edited_only=True):
+                self._wait_for_edits(number, expected=expected)
+                return
             if any(s.preview_stale for s in self._tray(number).slides):
                 self._update(
                     number,
                     expected=expected,
                     auto="held",
-                    auto_error="Waiting for updated previews",
+                    auto_error=WAITING_FOR_PREVIEWS,
                 )
                 return
             verify_tray_export(self.store, number)

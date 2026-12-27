@@ -1,4 +1,5 @@
 import dataclasses
+import os
 import shutil
 import threading
 
@@ -149,7 +150,9 @@ def test_export_stops_marking_a_tray_that_was_rescanned_meanwhile(store, tmp_pat
     first, second = store.snapshot().trays
     assert not any(s.exported for s in first.slides)
     assert all(s.exported for s in second.slides)
-    assert len(result.written) == 5
+    # the render that went stale is never given a numbered file
+    assert len(result.written) == 4
+    assert sorted(os.listdir(tmp_path / "out")) == sorted(p.name for p in result.written)
 
 
 def test_export_refuses_a_destination_inside_the_batch(store):

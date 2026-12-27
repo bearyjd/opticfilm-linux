@@ -132,6 +132,7 @@ class SelectionCommands:
             return
 
         def job(runner):
+            self._note_edit(n for n, _ in keys)
             result = runner.edit_many(keys, status=status)
             self._record_bulk_result(result, "Change acceptance")
             with self._lock:
@@ -166,6 +167,7 @@ class SelectionCommands:
             return
 
         def job(runner):
+            self._note_edit(n for n, _ in keys)
             result = runner.edit_many(keys, changes)
             self._record_bulk_result(result, "Adjust selected slides")
 
@@ -177,6 +179,7 @@ class SelectionCommands:
             return
 
         def job(runner):
+            self._note_edit(n for n, _ in keys)
             result = runner.toggle_many_accepted(keys)
             self._record_bulk_result(result, "Change acceptance")
             with self._lock:
@@ -227,6 +230,7 @@ class SelectionCommands:
         self._run_selection_writer(job, "Could not undo selected slides")
 
     def _undo_render(self, runner, entry) -> None:
+        self._note_edit(n for n, _ in entry.before)
         result = runner.restore_many(entry.before, entry.sweeps)
         with self._lock:
             self._undo, _ = selection.pop_undo(self._undo)
