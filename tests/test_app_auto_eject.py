@@ -284,6 +284,8 @@ def test_an_eject_that_cannot_start_is_skipped_with_a_banner(build, reason):
         wait_until(c, lambda: _banner(c) != "")
         assert scanner.ejects == 0 and _banner(c).startswith(SKIPPED)
         assert _banner(c).endswith("Press Eject when ready.")
+        wait_until(c, lambda: c.state().scan_end is not None)
+        assert c.state().scan_end.ejected is False
         if reason != "interrupted-marker":
             assert (WAIT_HOLDER if reason == "holder-busy" else WAIT_SCAN) in _banner(c)
     finally:

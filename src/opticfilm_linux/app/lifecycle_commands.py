@@ -5,6 +5,7 @@ controller's lock (``_lifecycle_pending``), cancels a holder move that has not s
 on the command worker without the state lock held.
 """
 
+import dataclasses
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -13,7 +14,7 @@ from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
 from opticfilm_linux.app.prefs import remember_writable
 from opticfilm_linux.app.selection import Selection
-from opticfilm_linux.app.state import Banner, LayoutCommit
+from opticfilm_linux.app.state import Banner, LayoutCommit, SwitchCarry
 from opticfilm_linux.batch.metadata import checked_meta
 from opticfilm_linux.batch.model import BatchDefaults, SlotOrientation
 from opticfilm_linux.batch.store import MANIFEST_FILE, BatchError, BatchIdentity, BatchStore
@@ -22,12 +23,31 @@ from opticfilm_linux.scanner.holder_latch import HolderLatch
 
 log = logging.getLogger(__name__)
 
+SLOT_ROWS = 4  # the new-batch form shows the first four holder slots
+
+
+def _form_defaults(base: BatchDefaults | None, **form) -> BatchDefaults:
+    """The form's values over ``base`` (a switch keeps every value the form does not show)."""
+    if base is None:
+        return BatchDefaults(**form)
+    rows = {slot.position for slot in form["slots"]}
+    kept = tuple(s for s in base.slots if s.position > SLOT_ROWS and s.position not in rows)
+    slots = tuple(sorted((*form["slots"], *kept), key=lambda slot: slot.position))
+    return dataclasses.replace(base, **{**form, "slots": slots})
+
 
 def _check_destination(directory: Path, export_dir: str, auto_export: bool) -> None:
     if auto_export and not export_dir.strip():
         raise BatchError(MISSING_DESTINATION)
     if export_dir:
         check_export_directory(directory, Path(export_dir))
+
+
+def _checked(date, description, directory: Path, export_dir: str, auto_export: bool):
+    """The date and description as they will be stored; refuses a destination that cannot work."""
+    meta = checked_meta(date, description)
+    _check_destination(directory, export_dir, auto_export)
+    return meta
 
 
 class LifecycleCommands:
@@ -54,11 +74,15 @@ class LifecycleCommands:
         section: str = "a",
         section_size: int = 140,
         description: str = "",
-    ) -> None:
+        base: BatchDefaults | None = None,
+    ) -> int:
         def job() -> None:
-            when, description_text = checked_meta(date, description)
-            _check_destination(directory, export_dir, auto_export)
-            defaults = BatchDefaults(
+            when, description_text = _checked(date, description, directory, export_dir, auto_export)
+            layout = dict(
+                collection=collection, box=box, section=section, section_size=section_size
+            )
+            defaults = _form_defaults(
+                base,
                 dpi=dpi,
                 rotation=rotation,
                 mirror=mirror,
@@ -69,9 +93,6 @@ class LifecycleCommands:
                 auto_export=auto_export,
                 keep_raw=keep_raw,
             )
-            layout = dict(
-                collection=collection, box=box, section=section, section_size=section_size
-            )
             store = self._replace_batch(
                 lambda: BatchStore.create(
                     directory, name, album, when, defaults, description=description_text, **layout
@@ -79,7 +100,7 @@ class LifecycleCommands:
             )
             self._commit_layout(store)
 
-        self._run_lifecycle(job, "Could not create the batch")
+        return self._run_lifecycle(job, "Could not create the batch", created=True)
 
     def _commit_layout(self, store: BatchStore) -> None:
         """Publish the filing fields that a create or Finish box has just stored."""
@@ -95,15 +116,15 @@ class LifecycleCommands:
                 manifest.box,
             )
 
-    def open_batch(self, directory: Path, readonly: bool = False) -> None:
-        self._run_lifecycle(
+    def open_batch(self, directory: Path, readonly: bool = False) -> int:
+        return self._run_lifecycle(
             lambda: self._open_directory(directory, readonly), "Could not open the batch"
         )
 
-    def reopen_batch(self, directory: Path, identity: BatchIdentity | None = None) -> None:
+    def reopen_batch(self, directory: Path, identity: BatchIdentity | None = None) -> int:
         """Open the batch last written to again: never create one, never fall back to reading."""
         if not directory.is_absolute():
-            return
+            return 0
 
         def job() -> None:
             if not (directory / MANIFEST_FILE).is_file():
@@ -120,32 +141,49 @@ class LifecycleCommands:
                 )
             self._replace_batch(lambda: BatchStore.open(directory, expected_identity=identity))
 
-        self._run_lifecycle(job, "Could not open the batch")
+        return self._run_lifecycle(job, "Could not open the batch")
 
     def _open_directory(self, directory: Path, readonly: bool = False) -> None:
         """Runs on the command worker."""
         self._replace_batch(lambda: BatchStore.open(directory, readonly=readonly), readonly)
 
-    def close_batch(self) -> None:
-        self._run_lifecycle(self._detach, "Could not close the batch")
+    def close_batch(self) -> int:
+        return self._run_lifecycle(self._detach, "Could not close the batch")
 
-    def _run_lifecycle(self, job: Callable[[], None], message: str) -> None:
-        """Reserve batch ownership until the queued change has completely finished."""
+    def _run_lifecycle(self, job: Callable[[], None], message: str, created: bool = False) -> int:
+        """Reserve batch ownership until the queued change has completely finished.
+
+        Returns the change's ticket, a counting number (0 when refused for a running holder
+        move). ``created``: the job attaches a new batch, and says so once it has."""
         self._cancel_queued_holder()
         with self._lock:
-            refused = self._holder_busy
-            if not refused:
+            if self._holder_busy:
+                ticket = 0
+            else:
                 self._lifecycle_pending += 1
-        if refused:
+                self._lifecycle_ticket += 1
+                ticket = self._lifecycle_ticket
+
+                def run() -> None:
+                    job()
+                    if created:
+                        self._mark_created(ticket)
+
+                # Submitted under the lock so queue order is ticket order. Only the queueing
+                # happens here: the job runs on the worker, which waits for this lock if it needs
+                # it, and submit() neither blocks nor calls back into the controller.
+                future = self._run(run, message, droppable=True)
+        if ticket == 0:
             self._set(_banner=Banner("Wait for the eject/load to finish"))
-            return
-        # Draining jobs and opening/closing hardware must run without the state lock.
-        future = self._run(job, message, droppable=True)
+            return 0
+        # Draining jobs and opening/closing hardware run without the state lock.
         self._track(future, self._lifecycle_finished)
+        return ticket
 
     def _lifecycle_finished(self) -> None:
         with self._lock:
             self._lifecycle_pending -= 1
+            self._lifecycle_done += 1
 
     def _replace_batch(
         self, make_store: Callable[[], BatchStore], readonly: bool = False
@@ -162,13 +200,15 @@ class LifecycleCommands:
             remember_writable(self._reopen_prefs(), store.directory, store.identity)
         return store
 
-    def _detach(self, restore_watch: bool = True) -> None:
+    def _detach(self, restore_watch: bool = True, carry: SwitchCarry | None = None) -> None:
+        """``carry`` is published with the session gone, never before it and never after."""
         self._stop_jobs()  # a job writes through the store, so it must finish before it closes
         current = self._session
         if current and current.runner and current.runner.scan_pending():
             self._remember_holder_latch(HolderLatch.UNKNOWN)
         with self._lock:
             session, self._session = self._session, None
+            self._switch_carry = carry
             self._reset_load_phase()
             self._reset_load_scan()
             self._forget_scan_openings()
@@ -190,6 +230,7 @@ class LifecycleCommands:
             self._restore_eject_watch()
         with self._lock:
             self._selected = None
+            self._follow_pending = None
             self._selection = Selection()
             self._selection_order = ()
             self._manifest = None

@@ -17,6 +17,7 @@ from opticfilm_linux.batch.meta_sync import out_of_date_keys
 from opticfilm_linux.batch.metadata import resolve
 from opticfilm_linux.batch.model import (
     NO_DELIVERY,
+    BatchDefaults,
     BatchManifest,
     SlideKey,
     SlideRecord,
@@ -229,6 +230,55 @@ class LayoutCommit:
 
 
 @dataclass(frozen=True)
+class SwitchCarry:
+    """The batch Switch collection just closed: what the new-batch form starts from."""
+
+    path: Path
+    readonly: bool
+    scan_ready: bool  # the scanner was ready with a loaded holder as it closed
+    defaults: BatchDefaults
+    section_size: int
+
+
+@dataclass(frozen=True)
+class Created:
+    """The batch a create job attached: ``ticket`` is its lifecycle ticket, ``batch_session`` the
+    attach it made and ``attached_at`` the controller clock then."""
+
+    ticket: int
+    batch_session: int
+    attached_at: float
+
+
+@dataclass(frozen=True)
+class ScanEnd:
+    """The latest scan job that fully ended (``ScanFinished``) in the batch ``batch_session``.
+    ``count`` grows with each one, so the same end is never mistaken for a new one."""
+
+    count: int
+    batch_session: int
+    number: int
+    ok: bool
+    driver_exit: int = 0
+    ejected: bool | None = None  # the automatic eject after it: None if none was started
+
+
+LoadScanStopReason = Literal["load", "scan", "closing", "refused"]
+
+
+@dataclass(frozen=True)
+class LoadScanStop:
+    """The latest Load & scan that stopped without a scan after its press was accepted, in the
+    batch ``batch_session``. ``reason``: ``load`` the load failed or the scanner did not get
+    ready; ``scan`` the holder was loaded but the scan was refused; ``closing`` a close
+    request; ``refused`` refused before anything moved (another program has the scanner)."""
+
+    count: int
+    batch_session: int
+    reason: LoadScanStopReason
+
+
+@dataclass(frozen=True)
 class AppState:
     batch_name: str | None
     readonly: bool
@@ -287,6 +337,12 @@ class AppState:
     attached: tuple[Attach, ...] = ()  # the latest attaches, oldest first; kept after a close
     locked_dir: Path | None = None  # an open or create was refused: this folder is held elsewhere
     layout_commit: LayoutCommit | None = None  # kept after a close
+    follow_revision: int = 0  # grows when the view moves by itself to a ready tray
+    switch_carry: SwitchCarry | None = None  # only while no batch is open after a switch
+    lifecycle_finished: int = 0  # batch changes finished, successful or not; see tickets
+    created: Created | None = None  # the latest create that attached; kept after a close
+    scan_end: ScanEnd | None = None  # the latest scan that ended; kept after a close
+    load_scan_stop: LoadScanStop | None = None  # the latest Load & scan stop; kept after a close
 
 
 EMPTY_STATE = AppState(

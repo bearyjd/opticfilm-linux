@@ -38,6 +38,7 @@ ON_BY_DEFAULT = (
     preferences.AUTO_EXPORT_KEY,
     preferences.SKIP_EMPTY_KEY,
     preferences.UPDATE_METADATA_KEY,
+    preferences.HOLDER_ALERTS_KEY,  # owner decision 2026-12-25: the sound is on by default
 )
 
 

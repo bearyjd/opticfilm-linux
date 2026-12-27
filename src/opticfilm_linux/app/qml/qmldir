@@ -6,3 +6,4 @@ WindowPalette 1.0 WindowPalette.qml
 EstimatedDateField 1.0 EstimatedDateField.qml
 MetadataStrip 1.0 MetadataStrip.qml
 TrayMetaDialog 1.0 TrayMetaDialog.qml
+ScannerButton 1.0 ScannerButton.qml

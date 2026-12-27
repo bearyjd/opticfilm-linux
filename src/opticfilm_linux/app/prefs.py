@@ -39,6 +39,7 @@ SKIP_GAPS_KEY = "workflow/skip_gaps"
 AUTO_EXPORT_KEY = "workflow/auto_export_default"
 LOAD_AND_SCAN_KEY = "workflow/load_and_scan"
 UPDATE_METADATA_KEY = "workflow/update_exported_metadata_automatically"
+HOLDER_ALERTS_KEY = "workflow/holder_alerts"  # a sound and notification when a holder is done
 SWITCH_KEYS = (
     AUTO_EJECT_KEY,
     SKIP_EMPTY_KEY,
@@ -46,10 +47,16 @@ SWITCH_KEYS = (
     AUTO_EXPORT_KEY,
     LOAD_AND_SCAN_KEY,
     UPDATE_METADATA_KEY,
+    HOLDER_ALERTS_KEY,
 )
 _SWITCH_ON = ("1", "true")
 # Starting value of a switch that was never saved. A saved "0" or "1" always wins over this.
-SWITCH_DEFAULTS = {AUTO_EXPORT_KEY: True, SKIP_EMPTY_KEY: True, UPDATE_METADATA_KEY: True}
+SWITCH_DEFAULTS = {
+    AUTO_EXPORT_KEY: True,
+    SKIP_EMPTY_KEY: True,
+    UPDATE_METADATA_KEY: True,
+    HOLDER_ALERTS_KEY: True,  # owner decision 2026-12-25 (PR #182)
+}
 
 
 class Prefs(Protocol):
