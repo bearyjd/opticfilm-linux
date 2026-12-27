@@ -559,7 +559,9 @@ class Controller(
             self._note_scan_end(event, batch, ok)
 
         if not self._auto_eject_after(event, ejected):
-            self._note_scan_end(event, batch)
+            # A refused automatic eject needs attention just as a failed move does.
+            skipped = event.ok and self._auto_eject and self._eject_at_start
+            self._note_scan_end(event, batch, False if skipped else None)
 
     def _note_scan_end(self, event: ScanFinished, batch: int, ejected: bool | None = None) -> None:
         """For the window's call to the owner; the open session only, never while closing."""
