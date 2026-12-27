@@ -329,19 +329,20 @@ def test_a_working_scans_name_taken_by_a_link_or_a_file_is_refused(tmp_path, kin
     assert WORK_SUBFOLDER in problem and quick_batch.blocks(problem)
 
 
-def test_the_working_scans_subfolder_is_never_counted_as_pictures(tmp_path):
-    """Its previews are the app's, not the owner's: the note counts only what is beside it."""
+def test_a_nonempty_working_folder_without_a_manifest_blocks_create(tmp_path):
     base = _library(tmp_path)
-    previews = base / "rome" / WORK_SUBFOLDER / "trays" / "tray-001" / "previews"
-    previews.mkdir(parents=True)
-    for n in range(4):
-        (previews / f"{n:02d}-after.jpg").write_bytes(b"x")
-    assert collection_folder_note(base, "rome") == "This folder already exists and is empty."
-    (base / "rome" / "0001.jpg").write_bytes(b"x")
-    assert collection_folder_note(base, "rome") == (
-        "This folder already exists and holds 1 file. New exports are added beside them; "
-        "nothing is overwritten."
-    )
+    work = base / "rome" / WORK_SUBFOLDER
+    work.mkdir(parents=True)
+    (work / "photo.jpg").write_bytes(b"picture")
+    problem = place_problem(base, "rome")
+    assert quick_batch.blocks(problem) and str(work) in problem
+    assert collection_folder_note(base, "rome") == problem
+
+
+def test_an_empty_working_folder_can_be_reused(tmp_path):
+    base = _library(tmp_path)
+    (base / "rome" / WORK_SUBFOLDER).mkdir(parents=True)
+    assert place_problem(base, "rome") == ""
 
 
 def test_a_working_scans_folder_in_a_box_folder_is_still_counted(tmp_path):
