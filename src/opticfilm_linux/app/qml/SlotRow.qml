@@ -9,8 +9,10 @@ RowLayout {
 
     required property int position
     // What the row starts with; the owner's changes replace it
-    property int initialRotation: 0
-    property bool initialMirror: false
+    // The orientation carried over from the previous batch for this slot, if any
+    property var carry: ({ rotation: 0, mirror: false })
+    property int initialRotation: carry.rotation
+    property bool initialMirror: carry.mirror
     readonly property int rotation: parseInt(rotationBox.currentText)
     readonly property bool mirrored: mirrorBox.checked
 

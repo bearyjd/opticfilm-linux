@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from opticfilm_linux.app import quick_batch
 from opticfilm_linux.app.auto import MISSING_DESTINATION
 from opticfilm_linux.app.batch_rules import check_export_directory
 from opticfilm_linux.app.prefs import remember_writable
@@ -43,11 +44,31 @@ def _check_destination(directory: Path, export_dir: str, auto_export: bool) -> N
         check_export_directory(directory, Path(export_dir))
 
 
-def _checked(date, description, directory: Path, export_dir: str, auto_export: bool):
+def _checked(date, description, directory: Path, export_dir: str, auto_export: bool, library=None):
     """The date and description as they will be stored; refuses a destination that cannot work."""
+    _check_library(library, directory)
     meta = checked_meta(date, description)
     _check_destination(directory, export_dir, auto_export)
     return meta
+
+
+def _check_library(library: Path | None, directory: Path) -> None:
+    """On the worker, at create: the drive may have gone or the folder become a link since the
+    form looked."""
+    if library is not None:
+        if directory != library / directory.parent.name / quick_batch.WORK_SUBFOLDER:
+            raise BatchError(f"{directory} is not a collection folder's working scans")
+        problem = quick_batch.place_problem(library, directory.parent.name)
+        if problem:
+            raise BatchError(problem)
+
+
+def _marked(store: BatchStore, library: Path | None) -> BatchStore:
+    """A quick-path batch's working-scans subfolder gets the photo managers' skip markers, before
+    any preview is written."""
+    if library is not None:
+        quick_batch.mark_working_folder(store.directory)
+    return store
 
 
 class LifecycleCommands:
@@ -75,9 +96,10 @@ class LifecycleCommands:
         section_size: int = 140,
         description: str = "",
         base: BatchDefaults | None = None,
+        library: Path | None = None,  # the quick path's base directory: see _check_library
     ) -> int:
         def job() -> None:
-            when, description_text = _checked(date, description, directory, export_dir, auto_export)
+            when, text = _checked(date, description, directory, export_dir, auto_export, library)
             layout = dict(
                 collection=collection, box=box, section=section, section_size=section_size
             )
@@ -95,10 +117,10 @@ class LifecycleCommands:
             )
             store = self._replace_batch(
                 lambda: BatchStore.create(
-                    directory, name, album, when, defaults, description=description_text, **layout
+                    directory, name, album, when, defaults, description=text, **layout
                 )
             )
-            self._commit_layout(store)
+            self._commit_layout(_marked(store, library))
 
         return self._run_lifecycle(job, "Could not create the batch", created=True)
 

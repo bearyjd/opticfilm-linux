@@ -98,7 +98,7 @@ def test_use_suggestion_fills_the_empty_fields(page):
 
 
 def test_the_batch_is_created_through_the_normal_path_with_the_applied_values(page):
-    page.set("newBatchKnow", "Christmas 1983 - Dec")
+    page.set("newBatchKnow", "Christmas, Dec 1983")
     page.click("newBatchGuessApply")
     page.click("createBatch")
     smoke._wait(page.bridge, lambda: page.bridge.hasBatch)
@@ -106,7 +106,7 @@ def test_the_batch_is_created_through_the_normal_path_with_the_applied_values(pa
     smoke._wait(page.bridge, lambda: not page.bridge.hasBatch)
     with BatchStore.open(page.tmp_path / "Meta", readonly=True) as store:
         manifest = store.snapshot()
-    assert (manifest.date, manifest.description) == ("1983-12", "Christmas 1983 - Dec")
+    assert (manifest.date, manifest.description) == ("1983-12", "Christmas, Dec 1983")
 
 
 def test_picking_a_chip_changes_what_use_suggestion_applies(page):
