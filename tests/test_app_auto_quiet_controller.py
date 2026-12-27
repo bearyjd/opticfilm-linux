@@ -145,13 +145,13 @@ def _quarter_turns(first, current) -> int:
     return min(scores, key=scores.get)
 
 
-def _assert_clean_album(controller, album):
+def _assert_clean_album(controller, album, *, existing=()):
     """Exported, one current file per slide that shows its final turn, no file without a
     receipt, no file of a superseded render: only the first export and the final one stay."""
     tray = _tray(controller)
     assert tray.auto == "held", tray.auto_error
     receipted = {Path(r.export_path).name for s in tray.slides for r in s.exports}
-    assert set(os.listdir(album)) == receipted  # nothing unrecorded, nothing staged
+    assert set(os.listdir(album)) == receipted.union(existing)
     for slide in tray.slides:
         assert slide.status is SlideStatus.ACCEPTED and slide.exported
         quarters = slide.settings.rotation // 90
@@ -344,8 +344,8 @@ def test_closing_mid_export_then_reopening_leaves_no_unrecorded_file(exported, s
         reopened.open_batch(directory)
         wait_until(reopened, lambda: reopened._session is not None)
         wait_until(reopened, lambda: _tray(reopened).auto in SETTLED)
-        assert not leftover.exists()  # cleared by the next export to that folder
-        _assert_clean_album(reopened, album)
+        assert leftover.read_bytes() == b"partial"
+        _assert_clean_album(reopened, album, existing=(leftover.name,))
     finally:
         reopened.shutdown()
 

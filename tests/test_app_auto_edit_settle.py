@@ -330,7 +330,7 @@ def test_a_receipt_that_may_be_on_disk_keeps_its_file(store, monkeypatch):
     assert len(named) == 1  # an extra file is better than a receipt with no file
 
 
-def test_staged_files_left_by_a_crash_are_cleared_by_the_next_export(store, monkeypatch):
+def test_another_export_never_removes_existing_stages(store, monkeypatch):
     album = _album(store)
     album.mkdir(parents=True, exist_ok=True)
     old = album / f"{output.STAGED_PREFIX}0123456789abcdef.jpg"
@@ -342,7 +342,8 @@ def test_staged_files_left_by_a_crash_are_cleared_by_the_next_export(store, monk
     accepted = (dataclasses.replace(s, status=SlideStatus.ACCEPTED) for s in _slides(store))
     store.update_tray(1, slides=tuple(accepted))
     exports.export_batch(store, album, "jpeg", keys=frozenset({(1, 1)}))
-    assert not old.exists() and fresh.exists()
+    assert old.read_bytes() == b"left by a crash"
+    assert fresh.read_bytes() == b"another export, still writing"
 
 
 def test_discarding_refuses_a_file_it_did_not_make(tmp_path):

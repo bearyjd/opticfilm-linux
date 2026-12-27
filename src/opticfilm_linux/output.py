@@ -2,13 +2,10 @@
 
 import errno
 import hashlib
-import logging
 import os
 import re
 import secrets
 import shutil
-import stat
-import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -22,8 +19,6 @@ import tifffile
 from PIL import Image, ImageCms
 
 from opticfilm_linux.provenance import XMP_HEADER, JpegMetadata
-
-log = logging.getLogger(__name__)
 
 Format = Literal["tiff16", "png8", "jpeg"]
 JpegSize = Literal["full", "3600"]
@@ -342,7 +337,6 @@ def _write_claimed_slide(
 T = TypeVar("T")
 CLAIM_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 STAGED_PREFIX = ".opticfilm-staged-"
-STAGED_MAX_AGE_S = 60.0  # older staged files were left by a crash; newer ones may be in use
 # How a file system says it has no hard links (FAT, exFAT, some network and FUSE mounts)
 _NO_HARD_LINKS = frozenset(
     {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EMLINK, errno.ENOSYS}
@@ -377,25 +371,8 @@ def _claim_numbered(
             sequence += spec.sequence_stride
 
 
-def _sweep_staged(parent: int) -> None:
-    """Remove staged files a crash left in this folder: exactly our prefix, regular files,
-    older than a minute. Never fails an export."""
-    now = time.time()
-    try:
-        names = [n for n in os.listdir(parent) if n.startswith(STAGED_PREFIX)]
-    except OSError:
-        return
-    for name in names:
-        try:
-            status = os.stat(name, dir_fd=parent, follow_symlinks=False)
-            if stat.S_ISREG(status.st_mode) and now - status.st_mtime > STAGED_MAX_AGE_S:
-                os.unlink(name, dir_fd=parent)
-        except OSError as exc:
-            log.warning("could not remove the stale staged export %s: %s", name, exc)
-
-
 def _claim_staged(parent: int, extension: str) -> tuple[str, int]:
-    _sweep_staged(parent)
+    # A previous stage may belong to another active export, however old it is.
     while True:
         name = f"{STAGED_PREFIX}{secrets.token_hex(8)}.{extension}"
         try:
