@@ -16,6 +16,7 @@ worst an empty folder, never a lost picture.
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 from opticfilm_linux.batch import export
@@ -67,24 +68,36 @@ def folder_left(store: BatchStore) -> bool:
     )
 
 
-def leftovers(directory: Path) -> tuple[str, ...]:
+def leftovers(store: BatchStore) -> tuple[str, ...]:
     """What in the folder the app would not remove: anything it did not make, every link, and
     raw scans (``sweep-*``, set-aside ``unused-sweep-*``). Reads the folder, never follows."""
     found = []
-    with os.scandir(directory) as entries:
+    with os.scandir(store.directory) as entries:
         for entry in entries:
             if entry.is_symlink() or entry.name not in _KNOWN:
                 found.append(entry.name)
             elif entry.name == "trays":
-                found.extend(_tray_leftovers(Path(entry.path)))
+                found.extend(_tray_leftovers(store, Path(entry.path)))
     return tuple(sorted(found))
 
 
-def _tray_leftovers(trays: Path) -> list[str]:
+def _preview_names(store: BatchStore) -> dict[str, set[str]]:
+    names = {}
+    for tray in store.snapshot().trays:
+        allowed = names[store.tray_dir(tray.number).name] = set()
+        for slide in tray.slides:
+            for kind in ("before", "after"):
+                allowed.add(store.preview_path(tray.number, slide.position, kind).name)
+            allowed.add(store.master_path(tray.number, slide.position).name)
+    return names
+
+
+def _tray_leftovers(store: BatchStore, trays: Path) -> list[str]:
     found = []
+    previews = _preview_names(store)
     for tray in sorted(trays.iterdir()):
         name = f"trays/{tray.name}"
-        if tray.is_symlink() or not tray.is_dir():
+        if tray.name not in previews or tray.is_symlink() or not tray.is_dir():
             found.append(name)
             continue
         for entry in sorted(tray.iterdir()):
@@ -94,7 +107,7 @@ def _tray_leftovers(trays: Path) -> list[str]:
             found.extend(
                 f"{name}/previews/{p.name}"
                 for p in sorted(entry.iterdir())
-                if p.is_symlink() or not p.is_file()
+                if p.name not in previews[tray.name] or p.is_symlink() or not p.is_file()
             )
     return found
 
@@ -110,7 +123,7 @@ def _check(store: BatchStore) -> None:
         raise FolderKept(KEEP_RAW)
     if any(not t.raw_removed for t in manifest.trays):
         raise FolderKept(SCANS_LEFT)
-    if found := leftovers(store.directory):
+    if found := leftovers(store):
         raise FolderKept(f"it holds what the app does not remove: {', '.join(found)}")
     for tray in manifest.trays:
         try:
@@ -144,11 +157,17 @@ def remove(directory: Path) -> None:
 
 def _write_record(manifest: Path, record: Path) -> None:
     """A durable copy of the finished batch file, written before anything of the folder goes."""
-    tmp = record.with_name(record.name + ".tmp")
-    tmp.write_bytes(manifest.read_bytes())
-    with open(tmp, "rb") as handle:
-        os.fsync(handle.fileno())
-    os.replace(tmp, record)
+    data = manifest.read_bytes()
+    with tempfile.NamedTemporaryFile(dir=record.parent) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        try:
+            os.link(tmp.name, record)
+        except FileExistsError:
+            # A retry may find the record already published before an interrupted cleanup.
+            if record.is_symlink() or not record.is_file() or record.read_bytes() != data:
+                raise FolderKept(f"{record.name} already holds a different record") from None
     _sync(record.parent)
 
 

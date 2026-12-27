@@ -204,3 +204,23 @@ def test_nothing_outside_the_collection_folder_changes(quick, tmp_path):
     before = outside()
     working_folder.remove(directory)
     assert outside() == before
+
+
+@pytest.mark.parametrize("name", ["photo.jpg", "03-after.jpg", "notes.txt"])
+def test_unexpected_previews_keep_the_folder(quick, name):
+    directory, _ = quick
+    extra = directory / "trays" / "0001" / "previews" / name
+    extra.write_bytes(b"mine")
+    with pytest.raises(working_folder.FolderKept, match=name):
+        working_folder.remove(directory)
+    assert extra.read_bytes() == b"mine"
+
+
+def test_an_existing_record_is_never_replaced(quick):
+    directory, _ = quick
+    record = directory.parent / RECORD
+    record.write_bytes(b"earlier batch")
+    with pytest.raises(working_folder.FolderKept, match="different record"):
+        working_folder.remove(directory)
+    assert record.read_bytes() == b"earlier batch"
+    assert (directory / "batch.json").is_file()

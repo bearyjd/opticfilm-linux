@@ -127,6 +127,8 @@ def _work_problem(collection: Path) -> str:
             f"This folder already holds a batch that is not finished ({work}). Open that batch "
             "to scan more into it, or choose another name."
         )
+    if work.is_dir() and any(work.iterdir()):
+        return f"{work} already contains files. Choose another folder."
     # the one reader of the mount table: memory file systems, /tmp, cache folders, links
     # followed; a table that cannot be read is a reason too
     unsafe = work_area.place_problem(collection)
@@ -247,6 +249,7 @@ def mark_working_folder(work: Path) -> None:
     that cannot be written is logged, never a reason to fail the create."""
     for name, text in SKIP_MARKERS:
         try:
-            (work / name).write_text(text)
+            with (work / name).open("x") as marker:
+                marker.write(text)
         except OSError as exc:
             log.warning("could not write %s in %s: %s", name, work, exc)
